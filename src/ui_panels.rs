@@ -506,8 +506,13 @@ impl App {
                     }
                 }
             }
-            Dialog::Update { release, auto } => {
+            Dialog::Update { release, auto, plan } => {
+                use crate::update::kind::Fallback;
+                use std::sync::atomic::Ordering;
                 let mut open_page = false;
+                let mut install = false;
+                let mut cancel = false;
+                let progress = self.update_job.as_ref().map(|j| j.progress.clone());
                 center(&t!("update.title")).show(ctx, |ui| {
                     ui.set_max_width(460.0);
                     ui.label(RichText::new(t!("update.available", app = APP_NAME, version = release.version)).strong());
@@ -522,7 +527,38 @@ impl App {
                     ui.add_space(6.0);
                     ui.checkbox(auto, t!("update.auto"));
                     ui.add_space(6.0);
+                    if let Some(p) = &progress {
+                        // Download läuft: Fortschritt und nur „Abbrechen“.
+                        if p.verifying.load(Ordering::SeqCst) {
+                            ui.label(t!("update.verifying"));
+                        } else {
+                            let mb = |n: u64| format!("{:.1}", n as f64 / (1024.0 * 1024.0));
+                            let (done, total) = (p.done.load(Ordering::SeqCst), p.total.load(Ordering::SeqCst));
+                            let total_text = if total > 0 { mb(total) } else { "?".into() };
+                            ui.label(t!("update.downloading", done = mb(done), total = total_text));
+                            if total > 0 {
+                                ui.add(egui::ProgressBar::new(done as f32 / total as f32));
+                            }
+                        }
+                        ui.add_space(6.0);
+                        if ui.button(t!("update.cancel")).clicked() || esc {
+                            cancel = true;
+                        }
+                        return;
+                    }
+                    if let Err(f) = plan {
+                        let hint = match f {
+                            Fallback::MissingAsset => t!("update.fallback_missing"),
+                            Fallback::NotWritable => t!("update.fallback_not_writable"),
+                            Fallback::PackageManaged => t!("update.fallback_package"),
+                        };
+                        ui.label(hint);
+                        ui.add_space(6.0);
+                    }
                     ui.horizontal(|ui| {
+                        if plan.is_ok() && ui.button(RichText::new(t!("update.install_now")).strong()).clicked() {
+                            install = true;
+                        }
                         if ui.button(t!("update.download")).clicked() {
                             open_page = true;
                             keep = false;
@@ -533,6 +569,15 @@ impl App {
                     });
                 });
                 self.settings.update_check = *auto;
+                if cancel {
+                    self.cancel_update_job();
+                    keep = false;
+                }
+                if install {
+                    if let Ok(p) = plan {
+                        self.update_job = Some(crate::update::download::start(p.clone(), ctx.clone()));
+                    }
+                }
                 if open_page {
                     crate::app::open_external(std::path::Path::new(&release.url));
                 }

@@ -1,7 +1,6 @@
 //! Ersetzen der Programmdatei und Neustart. Beim Installer startet das Setup selbst; bei
 //! portabler Datei und unter Linux wird die laufende Datei getauscht und die neue Version mit
 //! `--after-update <pid>` gestartet.
-#![allow(dead_code)]
 
 use super::download::Prepared;
 use super::kind::InstallKind;
@@ -53,8 +52,16 @@ pub fn apply(p: &Prepared, spawn: Spawn) -> Result<(), String> {
             // Kopieren statt Umbenennen: die Quelle kann auf einem anderen Laufwerk liegen.
             if let Err(e) = std::fs::copy(&p.staged, &p.target) {
                 let _ = std::fs::remove_file(&p.target);
-                let _ = std::fs::rename(&old, &p.target);
-                return Err(e.to_string());
+                // Klappt auch das Zurückbenennen nicht, muss der Nutzer wissen, wo das Programm liegt.
+                return Err(match std::fs::rename(&old, &p.target) {
+                    Ok(()) => e.to_string(),
+                    Err(re) => crate::t!(
+                        "update_msg.restore_failed",
+                        error = e,
+                        restore_error = re,
+                        old = old.display()
+                    ),
+                });
             }
             let _ = std::fs::remove_file(&p.staged);
             // Die neue Version liegt schon; scheitert nur der Start, startet der Nutzer von Hand.

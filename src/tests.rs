@@ -40,13 +40,56 @@ impl Rig {
             modifiers,
             ..Default::default()
         };
+        self.run_input(input);
+    }
+
+    fn run_input(&mut self, input: RawInput) -> egui::FullOutput {
         let app = &mut self.app;
         let out = self.ctx.run(input, |ctx| app.frame(ctx));
-        for c in out.platform_output.commands {
+        for c in &out.platform_output.commands {
             if let egui::OutputCommand::CopyText(t) = c {
-                self.copied = Some(t);
+                self.copied = Some(t.clone());
             }
         }
+        out
+    }
+
+    /// Ein Bild, in dem das Fenster geschlossen werden soll (wie ein Klick aufs X).
+    fn close_window(&mut self) {
+        self.time += 1.0 / 60.0;
+        let mut input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 650.0))),
+            time: Some(self.time),
+            ..Default::default()
+        };
+        input.viewports.entry(egui::ViewportId::ROOT).or_default().events = vec![egui::ViewportEvent::Close];
+        self.run_input(input);
+    }
+
+    /// Alle Texte, die gezeichnet werden. Ein Bild vorweg: neue Fenster messen sich im ersten
+    /// Bild nur aus und bleiben unsichtbar.
+    fn shown_text(&mut self) -> String {
+        self.frames(1);
+        fn collect(shape: &egui::Shape, out: &mut String) {
+            match shape {
+                egui::Shape::Text(t) => {
+                    out.push_str(t.galley.text());
+                    out.push('\n');
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+                _ => {}
+            }
+        }
+        self.time += 1.0 / 60.0;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 650.0))),
+            time: Some(self.time),
+            ..Default::default()
+        };
+        let out = self.run_input(input);
+        let mut text = String::new();
+        out.shapes.iter().for_each(|c| collect(&c.shape, &mut text));
+        text
     }
 
     fn frames(&mut self, n: usize) {
@@ -2115,5 +2158,229 @@ fn reload_keeps_a_table_opened_by_hand() {
     let c = r.app.cur_doc().csv.as_ref().expect("Dialekt nach dem Neuladen noch da");
     assert_eq!(c.dialect, crate::csv::Dialect { header: !d.header, ..d }, "von Hand gewählter Dialekt bleibt");
     assert!(r.app.cur_view().table.is_some());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// ---------- Update ----------
+
+use crate::update::download::{Job, JobError, Prepared, Progress};
+use crate::update::kind::{Fallback, InstallKind};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Linux-Art: neue Datei liegt neben dem Ziel und wird darübergeschoben.
+fn prepared_in(dir: &std::path::Path) -> Prepared {
+    let target = dir.join("quillpad-linux");
+    let staged = dir.join(".quillpad-update-new");
+    std::fs::write(&target, b"alt").unwrap();
+    std::fs::write(&staged, b"neu").unwrap();
+    Prepared { kind: InstallKind::Linux, target, staged }
+}
+
+fn update_dialog(plan: Result<crate::update::kind::Plan, Fallback>) -> crate::app::Dialog {
+    let (release, _) = crate::app::sample_update();
+    crate::app::Dialog::Update { release, auto: false, plan }
+}
+
+/// Attrappe für `update_spawn` mit eigenem Zähler je Test.
+macro_rules! counting_spawn {
+    ($count:ident, $spawn:ident) => {
+        static $count: AtomicUsize = AtomicUsize::new(0);
+        fn $spawn(_: &std::path::Path, _: &[std::ffi::OsString]) -> std::io::Result<()> {
+            $count.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    };
+}
+
+#[test]
+fn update_installs_when_the_window_really_closes() {
+    counting_spawn!(SPAWNS, spawn);
+    let dir = temp_dir("update-close");
+    let storage = crate::settings::Storage { dir: dir.join("data") };
+    let settings = crate::settings::Settings { remember_session: true, update_check: false, ..Default::default() };
+    let ctx = Context::default();
+    let app = App::new(ctx.clone(), Some(storage), settings, Vec::new());
+    let mut r = Rig { ctx, app, time: 0.0, copied: None };
+    r.frames(2);
+    r.typed("ungespeichert");
+    let p = prepared_in(&dir);
+    let (target, staged) = (p.target.clone(), p.staged.clone());
+    r.app.update_spawn = spawn;
+    r.app.pending_update = Some(p);
+    r.close_window();
+    assert_eq!(std::fs::read(&target).unwrap(), b"neu");
+    assert!(!staged.exists());
+    assert_eq!(SPAWNS.load(Ordering::SeqCst), 1);
+    assert!(r.app.pending_update.is_none());
+    assert!(r.app.dialog.is_none(), "mit Sitzung keine Nachfrage");
+    assert!(dir.join("data").exists(), "Sitzung wurde gesichert");
+    r.close_window();
+    assert_eq!(SPAWNS.load(Ordering::SeqCst), 1, "nur einmal installieren");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn update_installs_after_dont_save_in_the_close_prompt() {
+    counting_spawn!(SPAWNS, spawn);
+    let dir = temp_dir("update-dontsave");
+    let mut r = Rig::new();
+    r.app.settings.remember_session = false;
+    r.typed("wichtig");
+    let p = prepared_in(&dir);
+    let target = p.target.clone();
+    r.app.update_spawn = spawn;
+    r.app.pending_update = Some(p);
+    r.close_window();
+    r.frames(1);
+    let id = match r.app.dialog {
+        Some(crate::app::Dialog::ConfirmClose { doc }) => doc,
+        _ => panic!("Nachfrage erwartet"),
+    };
+    assert_eq!(SPAWNS.load(Ordering::SeqCst), 0, "noch nicht während der Nachfrage");
+    r.app.confirm_close_answer(id, Some(false));
+    r.frames(2);
+    assert!(r.app.close_confirmed);
+    // Das Schließen aus `process_closing` kommt im nächsten Bild als Fensterereignis zurück.
+    r.close_window();
+    assert_eq!(std::fs::read(&target).unwrap(), b"neu");
+    assert_eq!(SPAWNS.load(Ordering::SeqCst), 1);
+    assert!(r.app.pending_update.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn cancelling_the_save_prompt_cancels_the_update() {
+    counting_spawn!(SPAWNS, spawn);
+    let dir = temp_dir("update-cancel");
+    let mut r = Rig::new();
+    r.app.settings.remember_session = false;
+    r.typed("wichtig");
+    let p = prepared_in(&dir);
+    let (target, staged) = (p.target.clone(), p.staged.clone());
+    r.app.update_spawn = spawn;
+    r.app.pending_update = Some(p);
+    r.close_window();
+    r.frames(1);
+    let id = match r.app.dialog {
+        Some(crate::app::Dialog::ConfirmClose { doc }) => doc,
+        _ => panic!("Nachfrage erwartet"),
+    };
+    r.app.confirm_close_answer(id, None);
+    r.frames(2);
+    assert!(r.app.pending_update.is_none());
+    assert_eq!(std::fs::read(&target).unwrap(), b"alt", "Programmdatei unberührt");
+    assert!(!staged.exists(), "bereitgestellte Datei gelöscht");
+    assert_eq!(SPAWNS.load(Ordering::SeqCst), 0);
+    assert_eq!(r.text(), "wichtig");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn failed_install_keeps_quillpad_open() {
+    counting_spawn!(SPAWNS, spawn);
+    let dir = temp_dir("update-fail");
+    let mut r = Rig::new();
+    let p = prepared_in(&dir);
+    std::fs::remove_file(&p.staged).unwrap();
+    let target = p.target.clone();
+    r.app.update_spawn = spawn;
+    r.app.pending_update = Some(p);
+    r.close_window();
+    assert!(!r.app.close_confirmed);
+    match &r.app.dialog {
+        Some(crate::app::Dialog::Message { text, .. }) => {
+            assert!(text.starts_with("Das Update ließ sich nicht installieren"), "{text}");
+            assert!(text.contains("Die bisherige Version bleibt erhalten"), "{text}");
+        }
+        _ => panic!("Meldung erwartet"),
+    }
+    assert_eq!(std::fs::read(&target).unwrap(), b"alt");
+    assert_eq!(SPAWNS.load(Ordering::SeqCst), 0);
+    assert!(r.app.pending_update.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn escape_during_download_cancels_the_job() {
+    let mut r = Rig::new();
+    let progress = std::sync::Arc::new(Progress::default());
+    let (_tx, rx) = std::sync::mpsc::channel();
+    r.app.update_job = Some(Job { progress: progress.clone(), rx });
+    r.app.dialog = Some(update_dialog(crate::app::sample_update().1));
+    r.frames(2);
+    assert!(r.app.update_job.is_some(), "läuft weiter, solange das Fenster offen ist");
+    r.key(Key::Escape, Modifiers::NONE);
+    assert!(progress.cancel.load(Ordering::SeqCst));
+    assert!(r.app.update_job.is_none());
+    assert!(r.app.dialog.is_none());
+}
+
+#[test]
+fn update_dialog_shows_package_hint() {
+    let mut r = Rig::new();
+    r.app.dialog = Some(update_dialog(crate::app::sample_update().1));
+    let shown = r.shown_text();
+    assert!(shown.contains("Jetzt aktualisieren"), "{shown}");
+    r.app.dialog = Some(update_dialog(Err(Fallback::PackageManaged)));
+    let shown = r.shown_text();
+    assert!(!shown.contains("Jetzt aktualisieren"), "{shown}");
+    assert!(shown.contains("Paketverwaltung"), "{shown}");
+    assert!(shown.contains("Zur Download-Seite"), "{shown}");
+}
+
+#[test]
+fn download_progress_is_shown_in_megabytes() {
+    let mut r = Rig::new();
+    let progress = std::sync::Arc::new(Progress::default());
+    progress.total.store(12 * 1024 * 1024, Ordering::SeqCst);
+    progress.done.store(3 * 1024 * 1024 + 512 * 1024, Ordering::SeqCst);
+    let (_tx, rx) = std::sync::mpsc::channel();
+    r.app.update_job = Some(Job { progress: progress.clone(), rx });
+    r.app.dialog = Some(update_dialog(crate::app::sample_update().1));
+    let shown = r.shown_text();
+    assert!(shown.contains("Lade herunter … 3.5 von 12.0 MB"), "{shown}");
+    assert!(shown.contains("Abbrechen"), "{shown}");
+    progress.verifying.store(true, Ordering::SeqCst);
+    let shown = r.shown_text();
+    assert!(shown.contains("Prüfe die Datei"), "{shown}");
+}
+
+#[test]
+fn finished_download_closes_the_window_and_errors_are_reported() {
+    let dir = temp_dir("update-done");
+    let mut r = Rig::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    r.app.update_job = Some(Job { progress: Default::default(), rx });
+    r.app.dialog = Some(update_dialog(crate::app::sample_update().1));
+    r.frames(1);
+    tx.send(Ok(prepared_in(&dir))).unwrap();
+    r.frames(1);
+    assert!(r.app.pending_update.is_some());
+    assert!(r.app.update_job.is_none());
+    assert!(r.app.dialog.is_none());
+
+    for (err, want) in [
+        (JobError::Checksum, "Prüfsumme"),
+        (JobError::TooLarge, "ungewöhnlich groß"),
+        (JobError::Download("weg".into()), "Der Download ist fehlgeschlagen: weg"),
+        (JobError::Extract("kaputt".into()), "entpacken: kaputt"),
+    ] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        r.app.update_job = Some(Job { progress: Default::default(), rx });
+        r.app.dialog = Some(update_dialog(crate::app::sample_update().1));
+        tx.send(Err(err)).unwrap();
+        r.frames(1);
+        match &r.app.dialog {
+            Some(crate::app::Dialog::Message { text, .. }) => assert!(text.contains(want), "{text}"),
+            _ => panic!("Meldung erwartet für {want}"),
+        }
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    r.app.update_job = Some(Job { progress: Default::default(), rx });
+    r.app.dialog = Some(update_dialog(crate::app::sample_update().1));
+    tx.send(Err(JobError::Cancelled)).unwrap();
+    r.frames(1);
+    assert!(r.app.dialog.is_none(), "Abbruch bleibt still");
+    assert!(r.app.update_job.is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }

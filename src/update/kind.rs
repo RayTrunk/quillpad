@@ -1,5 +1,4 @@
 //! Installationsart erkennen (Setup, portabel, Linux) und daraus den Update-Plan bilden.
-#![allow(dead_code)]
 
 use super::{asset_name, find_asset, Asset, Platform, Release, SUMS_NAME};
 use std::path::{Path, PathBuf};
@@ -17,10 +16,13 @@ pub enum InstallKind {
 pub enum Fallback {
     MissingAsset,
     NotWritable,
+    /// Entsteht nur unter Linux (Programmdatei gehört root).
+    #[cfg_attr(not(unix), allow(dead_code))]
     PackageManaged,
 }
 
 /// Registry-Zweig, in dem der Setup-Eintrag steht.
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hive {
     LocalMachine,
@@ -38,6 +40,7 @@ pub struct Plan {
 }
 
 /// Pfad zum Vergleich: ohne abschließenden Trenner, ohne Groß/Klein-Unterschied.
+#[cfg(any(windows, test))]
 fn normalized(p: &Path) -> String {
     p.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase()
 }
@@ -51,6 +54,7 @@ fn dir_writable(dir: &Path) -> bool {
 }
 
 /// Setup-Eintrag (HKLM zuerst, dann HKCU) zählt nur, wenn er auf den Ordner der exe zeigt.
+#[cfg(any(windows, test))]
 pub fn detect_windows(
     exe: &Path,
     reg: &dyn Fn(Hive) -> Option<PathBuf>,

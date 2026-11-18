@@ -1,8 +1,8 @@
-//! Update-Hinweis: fragt bei GitHub das neueste Release ab und vergleicht es mit der eigenen
-//! Version. Heruntergeladen wird nichts; bei einer neueren Version öffnet sich auf Wunsch die
-//! Release-Seite im Browser.
-// Bis Task 6 sind Teile noch ungenutzt; dann entfällt dies.
-#![allow(dead_code)]
+//! Updater: fragt bei GitHub das neueste Release ab und vergleicht es mit der eigenen Version.
+//! Ist eine neuere da, bietet das Update-Fenster an, sie zu installieren: `kind` erkennt die
+//! Installationsart und wählt die Release-Datei, `download` lädt sie im Hintergrund und prüft sie
+//! gegen SHA256SUMS.txt, `install` ersetzt beim Schließen von Quillpad die Programmdatei (oder
+//! startet das Setup) und startet die neue Version. Geht das nicht, bleibt die Download-Seite.
 
 pub mod download;
 pub mod install;
@@ -125,6 +125,7 @@ struct ApiAsset {
     size: u64,
 }
 
+#[cfg(test)]
 fn parse_release(json: &str) -> Result<Release, String> {
     let r: ApiRelease = serde_json::from_str(json).map_err(|e| crate::t!("update_msg.unreadable", error = e))?;
     Ok(release_from_api(r))

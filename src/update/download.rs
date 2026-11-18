@@ -1,6 +1,5 @@
 //! Download der Release-Datei, Prüfung gegen SHA256SUMS.txt und Bereitstellen (unter Linux
 //! zusätzlich Entpacken). Installiert wird hier nichts; bei jedem Fehler bleibt nichts zurück.
-#![allow(dead_code)]
 
 use super::kind::{InstallKind, Plan};
 use super::{expected_sha256, sha256_file};
@@ -102,16 +101,12 @@ fn fetch(
         tick();
     }
     if declared.is_some_and(|n| n != written) {
-        return Err(JobError::Download("Verbindung vorzeitig beendet".into()));
+        return Err(JobError::Download(crate::t!("update_msg.connection_closed")));
     }
     Ok(())
 }
 
 /// Lädt `url` nach `dest`. Bei einem Fehler wird die Zieldatei wieder gelöscht.
-pub fn download_to(url: &str, dest: &Path, progress: &Progress) -> Result<(), JobError> {
-    download_file(url, dest, progress, &|| {})
-}
-
 fn download_file(url: &str, dest: &Path, progress: &Progress, tick: &dyn Fn()) -> Result<(), JobError> {
     let result = (|| {
         let mut f = std::fs::File::create(dest).map_err(|e| JobError::Download(e.to_string()))?;
@@ -137,7 +132,9 @@ pub fn work_dir(plan: &Plan) -> PathBuf {
     }
 }
 
-/// Lädt Prüfsummen und Datei, prüft die SHA-256 und stellt die Datei bereit.
+/// Lädt Prüfsummen und Datei, prüft die SHA-256 und stellt die Datei bereit (ohne Neuzeichnen;
+/// das Programm nutzt `start`).
+#[cfg(test)]
 pub fn prepare(plan: &Plan, work_dir: &Path, progress: &Progress) -> Result<Prepared, JobError> {
     prepare_with(plan, work_dir, progress, &|| {})
 }
@@ -215,7 +212,7 @@ fn unpack(tar_gz: &Path, version: &str, dest: &Path) -> Result<(), JobError> {
 // Ein Linux-Plan kommt auf anderen Systemen nicht vor.
 #[cfg(not(any(unix, test)))]
 fn unpack(_: &Path, _: &str, _: &Path) -> Result<(), JobError> {
-    Err(JobError::Extract("nur unter Linux".into()))
+    Err(JobError::Extract(crate::t!("update_msg.linux_only")))
 }
 
 /// Holt `quillpad-<version>/quillpad-linux` aus dem tar.gz nach `dest` (Rechte 755).
@@ -250,7 +247,7 @@ fn extract_inner(tar_gz: &Path, version: &str, dest: &Path) -> Result<(), JobErr
         }
         return Ok(());
     }
-    Err(JobError::Extract(format!("{} fehlt im Archiv", wanted.display())))
+    Err(JobError::Extract(crate::t!("update_msg.missing_in_archive", file = wanted.display())))
 }
 
 /// Startet Download und Prüfung in einem Thread; die Oberfläche wird bei Fortschritt und
@@ -263,7 +260,10 @@ pub fn start(plan: Plan, ctx: egui::Context) -> Job {
         let dir = work_dir(&plan);
         let c = ctx.clone();
         let result = prepare_with(&plan, &dir, &p, &move || c.request_repaint());
-        let _ = tx.send(result);
+        // Niemand wartet mehr (abgebrochen): die fertige Datei nicht liegen lassen.
+        if let Err(std::sync::mpsc::SendError(Ok(prepared))) = tx.send(result) {
+            let _ = std::fs::remove_file(&prepared.staged);
+        }
         ctx.request_repaint();
     });
     Job { progress, rx }

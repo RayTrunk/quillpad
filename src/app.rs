@@ -149,7 +149,12 @@ pub enum Dialog {
     LossySave { doc: DocId, path: PathBuf },
     ConfirmReplaceFiles { count_hint: String },
     HugeOpen { path: PathBuf },
-    Update { release: crate::update::Release, auto: bool },
+    /// `plan` wird beim Öffnen einmal berechnet: Ok → „Jetzt aktualisieren“, sonst Hinweis.
+    Update {
+        release: crate::update::Release,
+        auto: bool,
+        plan: Result<crate::update::kind::Plan, crate::update::kind::Fallback>,
+    },
     Print(Box<crate::ui_print::PrintUi>),
 }
 
@@ -210,6 +215,12 @@ pub struct App {
     update_rx: Option<(std::sync::mpsc::Receiver<crate::update::Outcome>, bool)>,
     /// Gefundene neuere Version, die gezeigt wird, sobald kein anderer Dialog offen ist.
     update_found: Option<crate::update::Release>,
+    /// Laufender Download der neuen Version (Fortschritt im Update-Fenster).
+    pub update_job: Option<crate::update::download::Job>,
+    /// Geprüfte neue Version; installiert wird, sobald das Fenster wirklich schließt.
+    pub pending_update: Option<crate::update::download::Prepared>,
+    /// Startet Setup bzw. neue Version; Tests setzen eine Attrappe ein.
+    pub update_spawn: crate::update::install::Spawn,
     /// Laufende Druckaufträge und PDF-Exporte; true = PDF.
     pub print_rx: Vec<(crate::ui_print::OutRx, bool)>,
     /// Fenster-Handle (HWND) für den Treiberdialog unter Windows; 0 = keins (z. B. in Tests).
@@ -275,6 +286,9 @@ impl App {
             session_dirty_probe: 0,
             update_rx: None,
             update_found: None,
+            update_job: None,
+            pending_update: None,
+            update_spawn: crate::update::install::spawn_detached,
             print_rx: Vec::new(),
             #[cfg(windows)]
             hwnd: 0,
@@ -329,6 +343,10 @@ impl App {
                 }
                 "split" => self.pending.push(Action::CloneToOther),
                 "table" => self.open_sample_table(),
+                "update" => {
+                    let (release, plan) = sample_update();
+                    self.dialog = Some(Dialog::Update { release, auto: true, plan });
+                }
                 // Dieselbe Datei in der Textansicht: farbige Spalten, „Spalte n: Name“.
                 "tabletext" => {
                     self.open_sample_table();
@@ -590,6 +608,7 @@ impl App {
     fn poll_update(&mut self) {
         use crate::update::Outcome;
         use std::sync::mpsc::TryRecvError;
+        self.poll_update_job();
         if let Some((rx, manual)) = &self.update_rx {
             let manual = *manual;
             match rx.try_recv() {
@@ -613,8 +632,81 @@ impl App {
         }
         if self.dialog.is_none() {
             if let Some(release) = self.update_found.take() {
-                self.dialog = Some(Dialog::Update { release, auto: self.settings.update_check });
+                let plan = crate::update::kind::plan(&release);
+                self.dialog = Some(Dialog::Update { release, auto: self.settings.update_check, plan });
             }
+        }
+    }
+
+    /// Installiert die bereitgestellte neue Version (höchstens einmal). Schlägt es fehl, wird die
+    /// bereitgestellte Datei gelöscht – die Programmdatei selbst nie.
+    pub fn install_pending_update(&mut self) -> Result<(), String> {
+        let Some(p) = self.pending_update.take() else { return Ok(()) };
+        let result = crate::update::install::apply(&p, self.update_spawn);
+        if result.is_err() {
+            let _ = std::fs::remove_file(&p.staged);
+        }
+        result
+    }
+
+    /// Das Schließen geht wirklich durch: jetzt installieren. Klappt das nicht, bleibt Quillpad
+    /// offen und meldet den Fehler.
+    fn install_on_close(&mut self, ctx: &Context) {
+        if self.pending_update.is_none() {
+            return;
+        }
+        if let Err(e) = self.install_pending_update() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.close_confirmed = false;
+            self.message(&crate::t!("update.title"), crate::t!("update_msg.install_failed", error = e));
+        }
+    }
+
+    /// Schließen abgebrochen: auch das Update entfällt; nur die bereitgestellte Datei wird gelöscht.
+    fn drop_pending_update(&mut self) {
+        if let Some(p) = self.pending_update.take() {
+            let _ = std::fs::remove_file(&p.staged);
+        }
+    }
+
+    /// Bricht den Download ab (Esc, „Abbrechen“). Liegt schon ein fertiges Ergebnis bereit, wird
+    /// dessen Datei gelöscht; endet der Auftrag erst später, räumt er selbst auf.
+    pub fn cancel_update_job(&mut self) {
+        let Some(job) = self.update_job.take() else { return };
+        job.progress.cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Ok(Ok(p)) = job.rx.try_recv() {
+            let _ = std::fs::remove_file(&p.staged);
+        }
+    }
+
+    /// Ergebnis des Downloads abholen. Fertig → Fenster schließen, installiert wird beim Schließen.
+    fn poll_update_job(&mut self) {
+        use crate::update::download::JobError;
+        use std::sync::mpsc::TryRecvError;
+        // Update-Fenster zu (z. B. durch einen anderen Dialog ersetzt): Auftrag verwerfen.
+        if !matches!(self.dialog, Some(Dialog::Update { .. })) {
+            self.cancel_update_job();
+            return;
+        }
+        let Some(job) = &self.update_job else { return };
+        let result = match job.rx.try_recv() {
+            Ok(r) => r,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err(JobError::Cancelled),
+        };
+        self.update_job = None;
+        self.dialog = None;
+        let title = crate::t!("update.title");
+        match result {
+            Ok(prepared) => {
+                self.pending_update = Some(prepared);
+                self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(JobError::Cancelled) => {}
+            Err(JobError::Checksum) => self.message(&title, crate::t!("update_msg.checksum")),
+            Err(JobError::TooLarge) => self.message(&title, crate::t!("update_msg.too_large")),
+            Err(JobError::Download(e)) => self.message(&title, crate::t!("update_msg.download_failed", error = e)),
+            Err(JobError::Extract(e)) => self.message(&title, crate::t!("update_msg.extract_failed", error = e)),
         }
     }
 
@@ -823,9 +915,9 @@ impl App {
         if self.panes[0].tabs.is_empty() {
             if self.panes[1].tabs.is_empty() {
                 self.active_pane = 0;
-                if !self.exit_after_close {
-                    self.new_doc();
-                }
+                // Auch beim Beenden: bis das Fenster wirklich zu ist, laufen noch Bilder, und
+                // scheitert dann das Update, bleibt Quillpad offen.
+                self.new_doc();
             } else {
                 self.panes.swap(0, 1);
                 self.active_pane = 0;
@@ -881,9 +973,11 @@ impl App {
     pub fn confirm_close_answer(&mut self, id: DocId, answer: Option<bool>) {
         self.dialog = None;
         match answer {
+            // Abbrechen bricht auch ein wartendes Update ab.
             None => {
                 self.closing.clear();
                 self.exit_after_close = false;
+                self.drop_pending_update();
             }
             Some(true) => {
                 if self.save_doc(id) {
@@ -894,6 +988,7 @@ impl App {
                 else if self.dialog.is_none() {
                     self.closing.clear();
                     self.exit_after_close = false;
+                    self.drop_pending_update();
                 }
             }
             Some(false) => {
@@ -1736,24 +1831,50 @@ impl App {
                 self.open_path(&p);
             }
         }
-        if ctx.input(|i| i.viewport().close_requested()) && !self.close_confirmed {
-            self.commit_table_edits(false);
-            if self.settings.remember_session && self.storage.is_some() {
-                // Alles Ungespeicherte wandert in die Sitzung und ist beim nächsten Start wieder da.
-                if let Some(r) = ctx.input(|i| i.viewport().inner_rect) {
-                    self.settings.window = Some([r.width(), r.height()]);
-                }
-                self.save_session();
-            } else if self.docs.values().any(|d| d.is_modified()) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.closing = self.docs.values().filter(|d| d.is_modified()).map(|d| d.id).collect();
-                self.closing.sort();
-                self.exit_after_close = true;
-            } else {
-                self.save_session();
+        if !ctx.input(|i| i.viewport().close_requested()) {
+            return;
+        }
+        if self.close_confirmed {
+            // Durchlauf nach der Speichern-Abfrage (`process_closing`): das Fenster schließt.
+            self.install_on_close(ctx);
+            return;
+        }
+        self.commit_table_edits(false);
+        if self.settings.remember_session && self.storage.is_some() {
+            // Alles Ungespeicherte wandert in die Sitzung und ist beim nächsten Start wieder da.
+            if let Some(r) = ctx.input(|i| i.viewport().inner_rect) {
+                self.settings.window = Some([r.width(), r.height()]);
             }
+            self.save_session();
+            self.install_on_close(ctx);
+        } else if self.docs.values().any(|d| d.is_modified()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.closing = self.docs.values().filter(|d| d.is_modified()).map(|d| d.id).collect();
+            self.closing.sort();
+            self.exit_after_close = true;
+        } else {
+            self.save_session();
+            self.install_on_close(ctx);
         }
     }
+}
+
+/// Beispiel-Release 9.9.9 mit allen Dateien für Bildschirmfotos und Tests; der Plan zeigt auf
+/// die laufende exe, installiert wird damit nie.
+pub fn sample_update() -> (crate::update::Release, Result<crate::update::kind::Plan, crate::update::kind::Fallback>) {
+    use crate::update::{asset_name, Asset, Platform, Release, SUMS_NAME};
+    let version = "9.9.9";
+    let asset = |name: String| Asset { url: format!("https://example.invalid/{name}"), name, size: 1 };
+    let release = Release {
+        version: version.into(),
+        url: format!("{}/releases/tag/v{version}", crate::update::REPO_URL),
+        notes: "- Neue Funktion\n- Fehler behoben".into(),
+        assets: vec![asset(asset_name(version, Platform::WindowsSetup)), asset(SUMS_NAME.into())],
+    };
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("quillpad.exe"));
+    let kind = crate::update::kind::InstallKind::Installer { all_users: false };
+    let plan = crate::update::kind::plan_for(&release, kind, exe);
+    (release, plan)
 }
 
 pub fn mtime(p: &Path) -> Option<std::time::SystemTime> {
