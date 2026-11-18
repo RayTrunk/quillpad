@@ -638,12 +638,14 @@ impl App {
         }
     }
 
-    /// Installiert die bereitgestellte neue Version (höchstens einmal). Schlägt es fehl, wird die
-    /// bereitgestellte Datei gelöscht – die Programmdatei selbst nie.
-    pub fn install_pending_update(&mut self) -> Result<(), String> {
+    /// Installiert die bereitgestellte neue Version (höchstens einmal). Schlägt es fehl und liegt die
+    /// bisherige Version wieder an ihrem Platz, wird die bereitgestellte Datei gelöscht – die
+    /// Programmdatei selbst nie. Ist auch das Zurückholen gescheitert, bleiben beide Dateien liegen.
+    pub fn install_pending_update(&mut self) -> Result<(), crate::update::install::InstallError> {
+        use crate::update::install::InstallError;
         let Some(p) = self.pending_update.take() else { return Ok(()) };
         let result = crate::update::install::apply(&p, self.update_spawn);
-        if result.is_err() {
+        if let Err(InstallError::Failed(_)) = result {
             let _ = std::fs::remove_file(&p.staged);
         }
         result
@@ -652,18 +654,27 @@ impl App {
     /// Das Schließen geht wirklich durch: jetzt installieren. Klappt das nicht, bleibt Quillpad
     /// offen und meldet den Fehler.
     fn install_on_close(&mut self, ctx: &Context) {
-        if self.pending_update.is_none() {
-            return;
-        }
-        if let Err(e) = self.install_pending_update() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.close_confirmed = false;
-            self.message(&crate::t!("update.title"), crate::t!("update_msg.install_failed", error = e));
-        }
+        use crate::update::install::InstallError;
+        let Some(target) = self.pending_update.as_ref().map(|p| p.target.clone()) else { return };
+        let text = match self.install_pending_update() {
+            Ok(()) => return,
+            Err(InstallError::Failed(e)) => crate::t!("update_msg.install_failed", error = e),
+            Err(InstallError::RollbackFailed { error, restore_error, old, staged }) => crate::t!(
+                "update_msg.rollback_failed",
+                error = error,
+                restore_error = restore_error,
+                old = old.display(),
+                new = staged.display(),
+                target = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            ),
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        self.close_confirmed = false;
+        self.message(&crate::t!("update.title"), text);
     }
 
     /// Schließen abgebrochen: auch das Update entfällt; nur die bereitgestellte Datei wird gelöscht.
-    fn drop_pending_update(&mut self) {
+    pub(crate) fn drop_pending_update(&mut self) {
         if let Some(p) = self.pending_update.take() {
             let _ = std::fs::remove_file(&p.staged);
         }

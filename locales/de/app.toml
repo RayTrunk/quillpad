@@ -53,7 +53,7 @@ install_failed = "Das Update ließ sich nicht installieren: {error}. Die bisheri
 connection_closed = "Die Verbindung wurde vorzeitig beendet."
 linux_only = "Dieses Paket lässt sich nur unter Linux entpacken."
 missing_in_archive = "{file} fehlt im Archiv."
-restore_failed = "{error}; auch das Zurückholen der bisherigen Version ist fehlgeschlagen ({restore_error}). Sie heißt jetzt {old}."
+rollback_failed = "Das Update ließ sich nicht installieren: {error}\nAuch das Zurückholen der bisherigen Version ist fehlgeschlagen: {restore_error}\n\nDie bisherige Version liegt jetzt unter:\n{old}\nDie neue Version liegt unter:\n{new}\n\nBenenne eine der beiden Dateien in {target} um, damit Quillpad wieder startet."
 
 [print]
 title = "Drucken"

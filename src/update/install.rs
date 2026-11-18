@@ -39,28 +39,44 @@ fn restart_args() -> Vec<OsString> {
     vec![OsString::from(AFTER_UPDATE_FLAG), OsString::from(std::process::id().to_string())]
 }
 
-pub fn apply(p: &Prepared, spawn: Spawn) -> Result<(), String> {
+/// Benennt eine Datei um; als Funktionszeiger, damit Tests ein Scheitern erzwingen können.
+type Rename = fn(&Path, &Path) -> std::io::Result<()>;
+
+/// Warum die Installation gescheitert ist.
+#[derive(Debug, PartialEq)]
+pub enum InstallError {
+    /// Nichts verändert bzw. alles zurückgeholt: die bisherige Version liegt am alten Platz.
+    Failed(String),
+    /// Kopieren und Zurückbenennen sind gescheitert: Die bisherige Version liegt unter `old`,
+    /// die neue noch unter `staged`; am Programmpfad liegt keine Datei.
+    RollbackFailed { error: String, restore_error: String, old: PathBuf, staged: PathBuf },
+}
+
+pub fn apply(p: &Prepared, spawn: Spawn) -> Result<(), InstallError> {
+    apply_with(p, spawn, |from, to| std::fs::rename(from, to))
+}
+
+fn apply_with(p: &Prepared, spawn: Spawn, rename: Rename) -> Result<(), InstallError> {
+    let failed = |e: std::io::Error| InstallError::Failed(e.to_string());
     match p.kind {
-        InstallKind::Installer { all_users } => {
-            spawn(&p.staged, &setup_args(all_users)).map_err(|e| e.to_string())
-        }
+        InstallKind::Installer { all_users } => spawn(&p.staged, &setup_args(all_users)).map_err(failed),
         InstallKind::Portable => {
             let old = old_path(&p.target);
             let _ = std::fs::remove_file(&old);
             // Eine laufende exe lässt sich unter Windows umbenennen, aber nicht überschreiben.
-            std::fs::rename(&p.target, &old).map_err(|e| e.to_string())?;
+            rename(&p.target, &old).map_err(failed)?;
             // Kopieren statt Umbenennen: die Quelle kann auf einem anderen Laufwerk liegen.
             if let Err(e) = std::fs::copy(&p.staged, &p.target) {
                 let _ = std::fs::remove_file(&p.target);
-                // Klappt auch das Zurückbenennen nicht, muss der Nutzer wissen, wo das Programm liegt.
-                return Err(match std::fs::rename(&old, &p.target) {
-                    Ok(()) => e.to_string(),
-                    Err(re) => crate::t!(
-                        "update_msg.restore_failed",
-                        error = e,
-                        restore_error = re,
-                        old = old.display()
-                    ),
+                // Klappt auch das Zurückbenennen nicht, muss der Nutzer wissen, wo beide Dateien liegen.
+                return Err(match rename(&old, &p.target) {
+                    Ok(()) => failed(e),
+                    Err(re) => InstallError::RollbackFailed {
+                        error: e.to_string(),
+                        restore_error: re.to_string(),
+                        old,
+                        staged: p.staged.clone(),
+                    },
                 });
             }
             let _ = std::fs::remove_file(&p.staged);
@@ -69,7 +85,7 @@ pub fn apply(p: &Prepared, spawn: Spawn) -> Result<(), String> {
             Ok(())
         }
         InstallKind::Linux => {
-            std::fs::rename(&p.staged, &p.target).map_err(|e| e.to_string())?;
+            rename(&p.staged, &p.target).map_err(failed)?;
             let _ = spawn(&p.target, &restart_args());
             Ok(())
         }
@@ -189,9 +205,42 @@ mod tests {
         let target = d.join("quillpad.exe");
         std::fs::write(&target, b"alt").unwrap();
         let p = Prepared { kind: InstallKind::Portable, target: target.clone(), staged: d.join("fehlt.exe") };
-        assert!(apply(&p, fake_spawn).is_err());
+        assert!(matches!(apply(&p, fake_spawn), Err(InstallError::Failed(_))));
         assert_eq!(std::fs::read(&target).unwrap(), b"alt");
         assert!(!old_path(&target).exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn failed_rollback_keeps_both_files_and_says_where() {
+        thread_local!(static RENAMES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+        // Erstes Umbenennen (exe → .old) klappt, das Zurückbenennen scheitert.
+        fn rename_once(from: &Path, to: &Path) -> std::io::Result<()> {
+            let n = RENAMES.with(|c| {
+                c.set(c.get() + 1);
+                c.get()
+            });
+            if n == 1 {
+                std::fs::rename(from, to)
+            } else {
+                Err(std::io::Error::other("gesperrt"))
+            }
+        }
+        let d = temp("rollback");
+        let target = d.join("quillpad.exe");
+        std::fs::write(&target, b"alt").unwrap();
+        let staged = d.join("fehlt.exe");
+        let p = Prepared { kind: InstallKind::Portable, target: target.clone(), staged: staged.clone() };
+        match apply_with(&p, fake_spawn, rename_once) {
+            Err(InstallError::RollbackFailed { restore_error, old, staged: s, .. }) => {
+                assert_eq!(restore_error, "gesperrt");
+                assert_eq!(old, old_path(&target));
+                assert_eq!(s, staged);
+            }
+            other => panic!("RollbackFailed erwartet: {other:?}"),
+        }
+        assert_eq!(std::fs::read(old_path(&target)).unwrap(), b"alt", "bisherige Version als .old");
+        assert!(calls_for(&target).is_empty());
         let _ = std::fs::remove_dir_all(&d);
     }
 

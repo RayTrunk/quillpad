@@ -894,6 +894,8 @@ impl App {
                             keep = false;
                             self.closing.clear();
                             self.exit_after_close = false;
+                            // Schließen abgebrochen: auch kein Update.
+                            self.drop_pending_update();
                         }
                     });
                 });

@@ -55,7 +55,8 @@ impl Rig {
     }
 
     /// Ein Bild, in dem das Fenster geschlossen werden soll (wie ein Klick aufs X).
-    fn close_window(&mut self) {
+    /// Liefert true, wenn das Programm das Schließen in diesem Bild abgebrochen hat.
+    fn close_window(&mut self) -> bool {
         self.time += 1.0 / 60.0;
         let mut input = RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 650.0))),
@@ -63,7 +64,10 @@ impl Rig {
             ..Default::default()
         };
         input.viewports.entry(egui::ViewportId::ROOT).or_default().events = vec![egui::ViewportEvent::Close];
-        self.run_input(input);
+        let out = self.run_input(input);
+        out.viewport_output
+            .get(&egui::ViewportId::ROOT)
+            .is_some_and(|v| v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::CancelClose)))
     }
 
     /// Alle Texte, die gezeichnet werden. Ein Bild vorweg: neue Fenster messen sich im ersten
@@ -2207,7 +2211,7 @@ fn update_installs_when_the_window_really_closes() {
     let (target, staged) = (p.target.clone(), p.staged.clone());
     r.app.update_spawn = spawn;
     r.app.pending_update = Some(p);
-    r.close_window();
+    assert!(!r.close_window(), "Fenster schließt");
     assert_eq!(std::fs::read(&target).unwrap(), b"neu");
     assert!(!staged.exists());
     assert_eq!(SPAWNS.load(Ordering::SeqCst), 1);
@@ -2285,8 +2289,16 @@ fn failed_install_keeps_quillpad_open() {
     let target = p.target.clone();
     r.app.update_spawn = spawn;
     r.app.pending_update = Some(p);
-    r.close_window();
+    assert!(r.close_window(), "CancelClose hält Quillpad offen");
     assert!(!r.app.close_confirmed);
+    assert_install_failed_message(&r);
+    assert_eq!(std::fs::read(&target).unwrap(), b"alt");
+    assert_eq!(SPAWNS.load(Ordering::SeqCst), 0);
+    assert!(r.app.pending_update.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+fn assert_install_failed_message(r: &Rig) {
     match &r.app.dialog {
         Some(crate::app::Dialog::Message { text, .. }) => {
             assert!(text.starts_with("Das Update ließ sich nicht installieren"), "{text}");
@@ -2294,9 +2306,74 @@ fn failed_install_keeps_quillpad_open() {
         }
         _ => panic!("Meldung erwartet"),
     }
+}
+
+#[test]
+fn failed_install_after_dont_save_keeps_quillpad_open() {
+    counting_spawn!(SPAWNS, spawn);
+    let dir = temp_dir("update-fail-confirmed");
+    let mut r = Rig::new();
+    r.app.settings.remember_session = false;
+    r.typed("wichtig");
+    let p = prepared_in(&dir);
+    std::fs::remove_file(&p.staged).unwrap();
+    let target = p.target.clone();
+    r.app.update_spawn = spawn;
+    r.app.pending_update = Some(p);
+    assert!(r.close_window(), "erst die Speichern-Abfrage");
+    r.frames(1);
+    let id = match r.app.dialog {
+        Some(crate::app::Dialog::ConfirmClose { doc }) => doc,
+        _ => panic!("Nachfrage erwartet"),
+    };
+    r.app.confirm_close_answer(id, Some(false));
+    r.frames(2);
+    assert!(r.app.close_confirmed);
+    // Durchlauf mit `close_confirmed`: Installation scheitert, Fenster bleibt offen.
+    assert!(r.close_window(), "CancelClose hält Quillpad offen");
+    assert!(!r.app.close_confirmed);
+    assert_install_failed_message(&r);
     assert_eq!(std::fs::read(&target).unwrap(), b"alt");
     assert_eq!(SPAWNS.load(Ordering::SeqCst), 0);
     assert!(r.app.pending_update.is_none());
+    r.frames(2);
+    assert_eq!(r.app.panes[0].tabs.len(), 1, "Quillpad läuft mit einem leeren Tab weiter");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn cancelling_the_lossy_save_prompt_cancels_the_update() {
+    counting_spawn!(SPAWNS, spawn);
+    let dir = temp_dir("update-lossy");
+    let f = dir.join("a.txt");
+    std::fs::write(&f, b"G\xF6\n").unwrap();
+    let mut r = Rig::new();
+    r.app.settings.remember_session = false;
+    r.app.open_path(&f);
+    r.frames(2);
+    r.typed("日本");
+    let p = prepared_in(&dir);
+    let (target, staged) = (p.target.clone(), p.staged.clone());
+    r.app.update_spawn = spawn;
+    r.app.pending_update = Some(p);
+    assert!(r.close_window());
+    r.frames(1);
+    let id = match r.app.dialog {
+        Some(crate::app::Dialog::ConfirmClose { doc }) => doc,
+        _ => panic!("Nachfrage erwartet"),
+    };
+    r.app.confirm_close_answer(id, Some(true));
+    assert!(matches!(r.app.dialog, Some(crate::app::Dialog::LossySave { .. })));
+    assert!(r.app.pending_update.is_some(), "noch offen, solange gefragt wird");
+    r.frames(1);
+    r.key(Key::Escape, Modifiers::NONE);
+    assert!(r.app.dialog.is_none());
+    assert!(!r.app.exit_after_close);
+    assert!(r.app.pending_update.is_none());
+    assert!(!staged.exists(), "bereitgestellte Datei gelöscht");
+    assert_eq!(std::fs::read(&target).unwrap(), b"alt", "Programmdatei unberührt");
+    assert_eq!(std::fs::read(&f).unwrap(), b"G\xF6\n");
+    assert_eq!(SPAWNS.load(Ordering::SeqCst), 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
