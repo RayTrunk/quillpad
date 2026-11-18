@@ -47,6 +47,9 @@ windows = { version = "0.58", features = ["Win32_Foundation", "Win32_Graphics_Gd
 # Eigene Datei prüfen (Besitzer) für die Selbstaktualisierung unter Linux.
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# Selbstaktualisierung unter Linux: tar.gz aus dem Release entpacken.
+flate2 = "1"
+tar = "0.4"
 
 # Das Programm wird auch im Entwicklungsbau flüssig: Bibliotheken immer optimiert.
 # Bettet unter Windows Programmsymbol und Versionsangaben in die exe ein (build.rs).
@@ -61,3 +64,6 @@ opt-level = 3
 
 [dev-dependencies]
 lopdf = "0.47"
+# Entpacken wird auch unter Windows getestet.
+flate2 = "1"
+tar = "0.4"

@@ -4,6 +4,7 @@
 // Bis Task 6 sind Teile noch ungenutzt; dann entfällt dies.
 #![allow(dead_code)]
 
+pub mod download;
 pub mod kind;
 
 use serde::Deserialize;
