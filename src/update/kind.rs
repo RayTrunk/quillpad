@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InstallKind {
     Installer { all_users: bool },
+    /// Entsteht nur unter Windows (exe ohne Setup-Eintrag).
+    #[cfg_attr(not(windows), allow(dead_code))]
     Portable,
     Linux,
 }

@@ -76,7 +76,9 @@ pub fn apply(p: &Prepared, spawn: Spawn) -> Result<(), String> {
     }
 }
 
-/// Löscht die beim letzten Update übrig gebliebene `.old`-Datei; Fehler sind egal.
+/// Löscht die beim letzten Update übrig gebliebene `.old`-Datei; Fehler sind egal. Nur unter
+/// Windows entsteht sie (portabel).
+#[cfg(any(windows, test))]
 pub fn remove_leftover(exe: &Path) {
     let _ = std::fs::remove_file(old_path(exe));
 }
