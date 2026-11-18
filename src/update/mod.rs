@@ -213,9 +213,7 @@ mod tests {
     fn checksum_lines_in_both_sha256sum_formats() {
         let a = "ab".repeat(32);
         let b = "CD".repeat(32); // Großbuchstaben
-        let sums = format!("{a} *quillpad-0.11.0-windows-x64.exe
-{b}  quillpad-0.11.0-linux-x64.tar.gz
-");
+        let sums = format!("{a} *quillpad-0.11.0-windows-x64.exe\r\n{b}  quillpad-0.11.0-linux-x64.tar.gz\r\n");
         assert_eq!(expected_sha256(&sums, "quillpad-0.11.0-windows-x64.exe"), Some([0xab; 32]));
         assert_eq!(expected_sha256(&sums, "quillpad-0.11.0-linux-x64.tar.gz"), Some([0xcd; 32]));
         assert_eq!(expected_sha256(&sums, "quillpad-0.11.0-windows-x64-setup.exe"), None);
