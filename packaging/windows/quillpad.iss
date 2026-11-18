@@ -134,8 +134,16 @@ Root: HKA; Subkey: "Software\Quillpad\Capabilities\FileAssociations"; ValueType:
 Filename: "ms-settings:defaultapps?registeredAppUser=Quillpad"; Description: "{cm:OpenDefaultApps}"; Flags: shellexec postinstall skipifsilent; Tasks: defaulttxt; Check: not IsAdminInstallMode
 Filename: "ms-settings:defaultapps?registeredAppMachine=Quillpad"; Description: "{cm:OpenDefaultApps}"; Flags: shellexec postinstall skipifsilent; Tasks: defaulttxt; Check: IsAdminInstallMode
 Filename: "{app}\quillpad.exe"; Description: "{cm:LaunchProgram,Quillpad}"; Flags: nowait postinstall skipifsilent
+; Nach einem Update-Lauf (Schalter /QUILLPADUPDATE) Quillpad wieder starten, auch im stillen Modus.
+Filename: "{app}\quillpad.exe"; Flags: nowait runasoriginaluser; Check: IsUpdateRun
 
 [Code]
+// Wahr, wenn der Installer vom automatischen Update mit /QUILLPADUPDATE gestartet wurde.
+function IsUpdateRun: Boolean;
+begin
+  Result := Pos('/QUILLPADUPDATE', UpperCase(GetCmdTail)) > 0;
+end;
+
 // Beim Deinstallieren fragen, ob auch Einstellungen, Sitzung und Sicherungen weg sollen.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
