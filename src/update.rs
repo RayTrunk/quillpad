@@ -8,6 +8,7 @@ use std::time::Duration;
 /// Repository auf GitHub, dessen Releases geprüft werden.
 pub const REPO: &str = "RayTrunk/quillpad";
 pub const REPO_URL: &str = "https://github.com/RayTrunk/quillpad";
+pub const SITE_URL: &str = "https://raytrunk.github.io/quillpad/";
 /// Automatisch wird höchstens einmal in diesem Abstand gesucht.
 pub const AUTO_INTERVAL_SECS: i64 = 24 * 60 * 60;
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -546,6 +546,8 @@ impl App {
                     ui.add_space(4.0);
                     ui.label(RichText::new(t!("about.license")).small());
                     ui.horizontal(|ui| {
+                        ui.hyperlink_to(t!("about.website"), crate::update::SITE_URL);
+                        ui.label("·");
                         ui.hyperlink_to(t!("about.github"), crate::update::REPO_URL);
                         ui.label("·");
                         ui.hyperlink_to(t!("about.license_text"), "https://www.gnu.org/licenses/gpl-3.0.html");

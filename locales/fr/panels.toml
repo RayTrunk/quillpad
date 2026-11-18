@@ -114,6 +114,7 @@ title = "À propos de {app}"
 tagline = "Un éditeur de texte rapide avec onglets, coloration syntaxique et recherche puissante."
 version = "Version {version}"
 license = "Logiciel libre sous licence GNU General Public License, version 3 ou ultérieure. Sans aucune garantie."
+website = "Site web"
 github = "Quillpad sur GitHub"
 license_text = "Texte de la licence"
 

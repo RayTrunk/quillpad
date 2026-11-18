@@ -115,6 +115,7 @@ title = "Über {app}"
 tagline = "Ein schneller Texteditor mit Tabs, farbigem Code und mächtiger Suche."
 version = "Version {version}"
 license = "Freie Software unter der GNU General Public License, Version 3 oder neuer. Ohne jede Gewährleistung."
+website = "Webseite"
 github = "Quillpad auf GitHub"
 license_text = "Lizenztext"
 
