@@ -5,6 +5,7 @@
 #![allow(dead_code)]
 
 pub mod download;
+pub mod install;
 pub mod kind;
 
 use serde::Deserialize;

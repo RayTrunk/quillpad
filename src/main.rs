@@ -33,6 +33,8 @@ use std::path::PathBuf;
 struct Args {
     screenshot: Option<PathBuf>,
     state: Option<String>,
+    /// Nach einem Update gestartet: PID der alten Instanz, auf deren Ende gewartet wird.
+    after_update: Option<u32>,
     files: Vec<PathBuf>,
 }
 
@@ -43,6 +45,9 @@ fn parse_args() -> Args {
         match x.to_str() {
             Some("--screenshot") => a.screenshot = it.next().map(PathBuf::from),
             Some("--state") => a.state = it.next().and_then(|s| s.into_string().ok()),
+            Some(update::install::AFTER_UPDATE_FLAG) => {
+                a.after_update = it.next().and_then(|s| s.to_str().and_then(|s| s.parse().ok()));
+            }
             _ => a.files.push(PathBuf::from(x)),
         }
     }
@@ -57,8 +62,17 @@ fn window_icon() -> egui::IconData {
 fn main() -> eframe::Result {
     let args = parse_args();
     let screenshot_mode = args.screenshot.is_some();
+    // Die alte Instanz beendet sich gerade und darf die Dateien nicht mehr bekommen.
+    if let Some(pid) = args.after_update {
+        update::install::wait_for_exit(pid, std::time::Duration::from_secs(10));
+    }
+    // Erst nach dem Warten: vorher hält die alte Instanz die .old-Datei noch offen.
+    #[cfg(windows)]
+    if let Ok(exe) = std::env::current_exe() {
+        update::install::remove_leftover(&exe);
+    }
     let storage = if screenshot_mode { None } else { settings::Storage::default_location() };
-    if let Some(st) = &storage {
+    if let (Some(st), None) = (&storage, args.after_update) {
         if instance::try_forward(st, &args.files) {
             return Ok(());
         }
