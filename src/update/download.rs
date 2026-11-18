@@ -154,8 +154,11 @@ fn prepare_with(
     let new_bin = work_dir.join(NEW_BINARY);
     let result = run(plan, &part, &fin, &new_bin, progress, tick);
     if result.is_err() {
-        for p in [&part, &fin, &new_bin] {
-            let _ = std::fs::remove_file(p);
+        let _ = std::fs::remove_file(&part);
+        let _ = std::fs::remove_file(&new_bin);
+        // Die Release-Datei nur dort löschen, wo der Ordner uns gehört (nicht unter Linux).
+        if plan.kind != InstallKind::Linux {
+            let _ = std::fs::remove_file(&fin);
         }
     }
     result
@@ -189,14 +192,16 @@ fn run(
         return Err(JobError::Checksum);
     }
 
-    let _ = std::fs::remove_file(fin);
-    std::fs::rename(part, fin).map_err(|e| JobError::Download(e.to_string()))?;
-
     let staged = if plan.kind == InstallKind::Linux {
-        unpack(fin, &plan.version, new_bin)?;
-        let _ = std::fs::remove_file(fin);
+        // Der Ordner gehört dem Programm: dort nur `.part` und die neue Datei anfassen,
+        // nie den Release-Dateinamen (könnte eine selbst abgelegte Datei sein).
+        unpack(part, &plan.version, new_bin)?;
+        let _ = std::fs::remove_file(part);
         new_bin.to_path_buf()
     } else {
+        // Windows: eigener Ordner im Temp-Verzeichnis.
+        let _ = std::fs::remove_file(fin);
+        std::fs::rename(part, fin).map_err(|e| JobError::Download(e.to_string()))?;
         fin.to_path_buf()
     };
     Ok(Prepared { kind: plan.kind, target: plan.target.clone(), staged })
@@ -446,6 +451,47 @@ mod tests {
             b.append_data(&mut h, name, *data).unwrap();
         }
         b.into_inner().unwrap().finish().unwrap();
+    }
+
+    #[test]
+    fn own_release_file_name_in_linux_folder_is_never_touched() {
+        let name = "quillpad-0.11.0-linux-x64.tar.gz";
+        let dir = temp_dir("linux-own");
+        let src = dir.join("src.tar.gz");
+        make_tar_gz(&src, &[("quillpad-0.11.0/quillpad-linux", b"elf")]);
+        let body = std::fs::read(&src).unwrap();
+        let _ = std::fs::remove_file(&src);
+        let user_file = dir.join(name);
+        std::fs::write(&user_file, b"vom Benutzer").unwrap();
+
+        let mut bad = plan("", "", name);
+        bad.kind = InstallKind::Linux;
+        let sums = format!("{} *{name}\n", "0".repeat(64));
+        let base = serve(HashMap::from([
+            ("/sums", sums.into_bytes()),
+            ("/file", body.clone()),
+        ]));
+        bad = Plan {
+            asset: Asset { name: name.into(), url: format!("{base}/file"), size: 0 },
+            sums: Asset { name: "SHA256SUMS.txt".into(), url: format!("{base}/sums"), size: 0 },
+            ..bad
+        };
+        let r = prepare(&bad, &dir, &Progress::default());
+        assert_eq!(r.unwrap_err(), JobError::Checksum);
+        assert_eq!(std::fs::read(&user_file).unwrap(), b"vom Benutzer");
+
+        let sums = format!("{} *{name}\n", hex(&body));
+        let base = serve(HashMap::from([("/sums", sums.into_bytes()), ("/file", body)]));
+        let good = Plan {
+            asset: Asset { name: name.into(), url: format!("{base}/file"), size: 0 },
+            sums: Asset { name: "SHA256SUMS.txt".into(), url: format!("{base}/sums"), size: 0 },
+            ..bad
+        };
+        let r = prepare(&good, &dir, &Progress::default()).unwrap();
+        assert_eq!(std::fs::read(&r.staged).unwrap(), b"elf");
+        assert_eq!(std::fs::read(&user_file).unwrap(), b"vom Benutzer");
+        assert!(!dir.join(format!("{name}.part")).exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
