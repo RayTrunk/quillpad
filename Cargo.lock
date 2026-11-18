@@ -2970,6 +2970,7 @@ dependencies = [
  "egui",
  "encoding_rs",
  "image",
+ "libc",
  "lopdf",
  "md-5 0.10.6",
  "pdf-writer",

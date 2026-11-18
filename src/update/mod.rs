@@ -4,6 +4,8 @@
 // Bis Task 6 sind Teile noch ungenutzt; dann entfällt dies.
 #![allow(dead_code)]
 
+pub mod kind;
+
 use serde::Deserialize;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::Duration;
