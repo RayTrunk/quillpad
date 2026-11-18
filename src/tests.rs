@@ -2203,7 +2203,7 @@ fn update_installs_when_the_window_really_closes() {
     let storage = crate::settings::Storage { dir: dir.join("data") };
     let settings = crate::settings::Settings { remember_session: true, update_check: false, ..Default::default() };
     let ctx = Context::default();
-    let app = App::new(ctx.clone(), Some(storage), settings, Vec::new());
+    let app = App::new(ctx.clone(), Some(storage.clone()), settings.clone(), Vec::new());
     let mut r = Rig { ctx, app, time: 0.0, copied: None };
     r.frames(2);
     r.typed("ungespeichert");
@@ -2217,9 +2217,14 @@ fn update_installs_when_the_window_really_closes() {
     assert_eq!(SPAWNS.load(Ordering::SeqCst), 1);
     assert!(r.app.pending_update.is_none());
     assert!(r.app.dialog.is_none(), "mit Sitzung keine Nachfrage");
-    assert!(dir.join("data").exists(), "Sitzung wurde gesichert");
     r.close_window();
     assert_eq!(SPAWNS.load(Ordering::SeqCst), 1, "nur einmal installieren");
+    // Der ungespeicherte Text steckt in der gesicherten Sitzung und kommt in einer neuen App zurück.
+    let ctx2 = Context::default();
+    let mut r2 = Rig { ctx: ctx2.clone(), app: App::new(ctx2, Some(storage), settings, Vec::new()), time: 0.0, copied: None };
+    r2.frames(2);
+    let texts: Vec<String> = r2.app.panes[0].tabs.iter().map(|v| r2.app.docs[&v.doc].full_text()).collect();
+    assert!(texts.iter().any(|t| t == "ungespeichert"), "{texts:?}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -2415,7 +2420,7 @@ fn download_progress_is_shown_in_megabytes() {
     r.app.update_job = Some(Job { progress: progress.clone(), rx });
     r.app.dialog = Some(update_dialog(crate::app::sample_update().1));
     let shown = r.shown_text();
-    assert!(shown.contains("Lade herunter … 3.5 von 12.0 MB"), "{shown}");
+    assert!(shown.contains("Lade herunter … 3,5 von 12,0 MB"), "{shown}");
     assert!(shown.contains("Abbrechen"), "{shown}");
     progress.verifying.store(true, Ordering::SeqCst);
     let shown = r.shown_text();
@@ -2458,6 +2463,26 @@ fn finished_download_closes_the_window_and_errors_are_reported() {
     tx.send(Err(JobError::Cancelled)).unwrap();
     r.frames(1);
     assert!(r.app.dialog.is_none(), "Abbruch bleibt still");
+    assert!(r.app.update_job.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn finished_download_drops_a_late_update_result() {
+    let dir = temp_dir("update-late");
+    let mut r = Rig::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    r.app.update_job = Some(Job { progress: Default::default(), rx });
+    r.app.dialog = Some(update_dialog(crate::app::sample_update().1));
+    r.frames(1);
+    // Eine späte manuelle Suche meldet sich, während das Update bereitliegt.
+    r.app.update_found = Some(crate::app::sample_update().0);
+    tx.send(Ok(prepared_in(&dir))).unwrap();
+    r.frames(1);
+    assert!(r.app.pending_update.is_some());
+    assert!(r.app.update_found.is_none(), "kein zweites Update-Fenster");
+    r.frames(1);
+    assert!(r.app.dialog.is_none());
     assert!(r.app.update_job.is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }

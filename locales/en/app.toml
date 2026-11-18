@@ -53,6 +53,7 @@ install_failed = "Installing the update failed: {error}. The previous version st
 connection_closed = "The connection ended too early."
 linux_only = "This package can only be unpacked on Linux."
 missing_in_archive = "{file} is missing from the archive."
+invalid_in_archive = "{file} in the archive is not a regular, non-empty file."
 rollback_failed = "Installing the update failed: {error}\nRestoring the previous version also failed: {restore_error}\n\nThe previous version is now at:\n{old}\nThe new version is at:\n{new}\n\nRename one of the two files to {target} so that Quillpad starts again."
 
 [print]

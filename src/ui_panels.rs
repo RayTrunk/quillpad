@@ -532,7 +532,12 @@ impl App {
                         if p.verifying.load(Ordering::SeqCst) {
                             ui.label(t!("update.verifying"));
                         } else {
-                            let mb = |n: u64| format!("{:.1}", n as f64 / (1024.0 * 1024.0));
+                            // Dezimalkomma in Deutsch und Französisch.
+                            let comma = !matches!(crate::i18n::lang(), crate::i18n::Lang::En);
+                            let mb = |n: u64| {
+                                let s = format!("{:.1}", n as f64 / (1024.0 * 1024.0));
+                                if comma { s.replace('.', ",") } else { s }
+                            };
                             let (done, total) = (p.done.load(Ordering::SeqCst), p.total.load(Ordering::SeqCst));
                             let total_text = if total > 0 { mb(total) } else { "?".into() };
                             ui.label(t!("update.downloading", done = mb(done), total = total_text));

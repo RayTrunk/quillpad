@@ -128,7 +128,30 @@ pub fn work_dir(plan: &Plan) -> PathBuf {
             .parent()
             .map(Path::to_path_buf)
             .unwrap_or_else(std::env::temp_dir),
-        _ => std::env::temp_dir().join("quillpad-update"),
+        _ => windows_work_dir(),
+    }
+}
+
+/// Arbeitsordner für Setup und portable exe (immer derselbe Unterordner im Temp-Ordner).
+fn windows_work_dir() -> PathBuf {
+    std::env::temp_dir().join("quillpad-update")
+}
+
+/// Räumt beim Start den Windows-Arbeitsordner auf (das Setup bleibt nach dem Installieren liegen).
+/// Best effort; angefasst wird nur der Inhalt dieses einen Ordners.
+#[cfg(windows)]
+pub fn clean_work_dir() {
+    clear_dir_contents(&windows_work_dir());
+}
+
+/// Löscht alles *in* `dir` (nicht den Ordner selbst); Fehler werden ignoriert.
+#[cfg(any(windows, test))]
+fn clear_dir_contents(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
+        let _ = if is_dir { std::fs::remove_dir_all(&path) } else { std::fs::remove_file(&path) };
     }
 }
 
@@ -235,6 +258,10 @@ fn extract_inner(tar_gz: &Path, version: &str, dest: &Path) -> Result<(), JobErr
         let entry = entry.map_err(err)?;
         if entry.path().map_err(err)?.as_ref() != wanted.as_path() {
             continue;
+        }
+        // Nur eine gewöhnliche, nicht leere Datei (kein Symlink, kein leerer Eintrag).
+        if !entry.header().entry_type().is_file() || entry.header().size().unwrap_or(0) == 0 {
+            return Err(JobError::Extract(crate::t!("update_msg.invalid_in_archive", file = wanted.display())));
         }
         let mut out = std::fs::File::create(dest).map_err(err)?;
         std::io::copy(&mut entry.take(MAX_DOWNLOAD), &mut out).map_err(err)?;
@@ -521,6 +548,51 @@ mod tests {
         let r = extract_linux_binary(&tgz2, "0.11.0", &dest2);
         assert!(matches!(r, Err(JobError::Extract(_))), "{r:?}");
         assert!(!dest2.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn symlink_or_empty_archive_entry_is_rejected() {
+        let dir = temp_dir("tar-bad");
+        // Leerer Eintrag unter dem gesuchten Namen.
+        let empty = dir.join("leer.tar.gz");
+        make_tar_gz(&empty, &[("quillpad-0.11.0/quillpad-linux", b"")]);
+        let dest = dir.join("neu");
+        let r = extract_linux_binary(&empty, "0.11.0", &dest);
+        assert!(matches!(r, Err(JobError::Extract(_))), "{r:?}");
+        assert!(!dest.exists());
+        // Symlink unter dem gesuchten Namen.
+        let link = dir.join("link.tar.gz");
+        let enc = flate2::write::GzEncoder::new(std::fs::File::create(&link).unwrap(), flate2::Compression::default());
+        let mut b = tar::Builder::new(enc);
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Symlink);
+        h.set_size(0);
+        h.set_mode(0o777);
+        h.set_cksum();
+        b.append_link(&mut h, "quillpad-0.11.0/quillpad-linux", "/etc/passwd").unwrap();
+        b.into_inner().unwrap().finish().unwrap();
+        let dest2 = dir.join("neu2");
+        let r = extract_linux_binary(&link, "0.11.0", &dest2);
+        assert!(matches!(r, Err(JobError::Extract(_))), "{r:?}");
+        assert!(!dest2.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clearing_the_work_dir_only_removes_its_contents() {
+        let dir = temp_dir("aufraeumen");
+        let work = dir.join("quillpad-update");
+        std::fs::create_dir_all(work.join("unter")).unwrap();
+        std::fs::write(work.join("quillpad-0.11.0-windows-x64-setup.exe"), b"x").unwrap();
+        std::fs::write(work.join("unter").join("a"), b"x").unwrap();
+        let fremd = dir.join("fremd.txt");
+        std::fs::write(&fremd, b"x").unwrap();
+        clear_dir_contents(&work);
+        assert!(work.is_dir());
+        assert_eq!(std::fs::read_dir(&work).unwrap().count(), 0);
+        assert!(fremd.exists(), "Nachbarn bleiben unberührt");
+        clear_dir_contents(&dir.join("gibt-es-nicht"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -214,7 +214,7 @@ pub struct App {
     /// Laufende Suche nach Updates; true = vom Menü ausgelöst, dann gibt es immer eine Antwort.
     update_rx: Option<(std::sync::mpsc::Receiver<crate::update::Outcome>, bool)>,
     /// Gefundene neuere Version, die gezeigt wird, sobald kein anderer Dialog offen ist.
-    update_found: Option<crate::update::Release>,
+    pub(crate) update_found: Option<crate::update::Release>,
     /// Laufender Download der neuen Version (Fortschritt im Update-Fenster).
     pub update_job: Option<crate::update::download::Job>,
     /// Geprüfte neue Version; installiert wird, sobald das Fenster wirklich schließt.
@@ -711,6 +711,8 @@ impl App {
         match result {
             Ok(prepared) => {
                 self.pending_update = Some(prepared);
+                // Eine späte Suche darf das Update-Fenster nicht neu öffnen (Schließen, zweiter Auftrag).
+                self.update_found = None;
                 self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Err(JobError::Cancelled) => {}

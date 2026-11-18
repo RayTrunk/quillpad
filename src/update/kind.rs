@@ -202,6 +202,15 @@ mod tests {
     }
 
     #[test]
+    fn both_hives_for_this_folder_prefer_all_users() {
+        let dir = temp_dir("beide-hives");
+        let exe = dir.join("quillpad.exe");
+        let both = |_: Hive| Some(dir.clone());
+        assert_eq!(detect_windows(&exe, &both), Ok(InstallKind::Installer { all_users: true }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn foreign_or_missing_registry_entry_means_portable() {
         let dir = temp_dir("portabel");
         let other = |_: Hive| Some(PathBuf::from(r"C:\Program Files\Quillpad"));

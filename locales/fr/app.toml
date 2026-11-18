@@ -52,6 +52,7 @@ install_failed = "L'installation de la mise à jour a échoué : {error}. La ve
 connection_closed = "La connexion s’est interrompue trop tôt."
 linux_only = "Ce paquet ne peut être décompressé que sous Linux."
 missing_in_archive = "{file} est absent de l’archive."
+invalid_in_archive = "{file} dans l’archive n’est pas un fichier ordinaire non vide."
 rollback_failed = "L'installation de la mise à jour a échoué : {error}\nLa restauration de la version précédente a également échoué : {restore_error}\n\nLa version précédente se trouve maintenant ici :\n{old}\nLa nouvelle version se trouve ici :\n{new}\n\nRenommez l’un des deux fichiers en {target} pour que Quillpad redémarre."
 no_connection = "Pas de connexion à GitHub : {error}"
 
