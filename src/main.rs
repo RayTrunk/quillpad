@@ -71,16 +71,18 @@ fn main() -> eframe::Result {
     if let Ok(exe) = std::env::current_exe() {
         update::install::remove_leftover(&exe);
     }
-    // Das Setup eines früheren Updates liegt nach der Installation noch im Temp-Ordner.
-    #[cfg(windows)]
-    if !screenshot_mode {
-        update::download::clean_work_dir();
-    }
     let storage = if screenshot_mode { None } else { settings::Storage::default_location() };
     if let (Some(st), None) = (&storage, args.after_update) {
         if instance::try_forward(st, &args.files) {
             return Ok(());
         }
+    }
+    // Das Setup eines früheren Updates liegt nach der Installation noch im Temp-Ordner.
+    // Erst hier aufräumen: Ein zweiter Start, der nur weiterreicht, darf einem laufenden
+    // Fenster die bereitgestellte Update-Datei nicht wegnehmen.
+    #[cfg(windows)]
+    if !screenshot_mode {
+        update::download::clean_work_dir();
     }
     let loaded = storage.as_ref().map(|s| s.load_settings()).unwrap_or_default();
     i18n::set_lang(loaded.language.unwrap_or_else(i18n::system_lang));
