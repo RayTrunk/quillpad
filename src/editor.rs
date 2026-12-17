@@ -113,7 +113,7 @@ impl Palette {
             diff_add: Color32::from_rgb(0xDD, 0xF4, 0xE4),
             diff_del: Color32::from_rgb(0xFB, 0xE1, 0xE1),
             diff_chg: Color32::from_rgb(0xFF, 0xF1, 0xC2),
-            diff_word: Color32::from_rgb(0xF3, 0xCF, 0x6E),
+            diff_word: Color32::from_rgb(0xE9, 0xD4, 0x8A),
         }
     }
     pub fn dark() -> Palette {
@@ -139,7 +139,7 @@ impl Palette {
             diff_add: Color32::from_rgb(0x22, 0x40, 0x2C),
             diff_del: Color32::from_rgb(0x4A, 0x25, 0x27),
             diff_chg: Color32::from_rgb(0x45, 0x40, 0x1F),
-            diff_word: Color32::from_rgb(0x6A, 0x5A, 0x1C),
+            diff_word: Color32::from_rgb(0x61, 0x4F, 0x13),
         }
     }
 }

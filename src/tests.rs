@@ -3304,9 +3304,15 @@ fn compare_marks_changed_lines_and_words() {
     assert_eq!(l.char_bg, vec![(2..3, pal.diff_word)]);
     let (rd, _) = r.app.diff_decor(1, &pal);
     assert_eq!(rd.line_bg, vec![(1..2, pal.diff_chg), (6..7, pal.diff_add)]);
-    // Zeigt Bereich 0 ein anderes Dokument, gibt es keine Markierungen.
+    // Wortunterschiede werden je Ergebnis und Zeilenpaar einmal berechnet, nicht in jedem Bild.
+    let runs = |r: &Rig| r.app.compare.as_ref().unwrap().word_runs.get();
+    assert_eq!(runs(&r), 1);
+    r.frames(5);
+    assert_eq!(runs(&r), 1);
+    // Zeigt Bereich 0 ein anderes Dokument, gibt es keine Markierungen und keinen Status.
     r.act(Action::ActivateTab(0, 1));
     assert!(r.app.diff_decor(0, &pal).0.line_bg.is_empty());
+    assert_eq!(r.app.diff_status(), None);
 }
 
 #[test]

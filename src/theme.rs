@@ -231,40 +231,42 @@ pub fn palette(t: ThemeId) -> Palette {
             margin_bg: rgb(0x03313C), symbol: rgb(0x2C5560), guide: rgb(0x154452), brace_bg: rgb(0x5A3A2A),
             smart_bg: rgb(0x2D4A1A), mark_bg: rgb(0x0F5552), bookmark: rgb(0x268BD2), fold: rgb(0x839496),
             scroll_bg: rgb(0x03313C), scroll_fg: rgb(0x1B4D5A),
-            diff_add: rgb(0x003930), diff_del: rgb(0x5B1920), diff_chg: rgb(0x123731), diff_word: rgb(0x313815), ..base
+            diff_add: rgb(0x003930), diff_del: rgb(0x5B1920), diff_chg: rgb(0x142F46), diff_word: rgb(0x2E351C), ..base
         },
         ThemeId::Nord => Palette {
             line_bg: rgb(0x3B4252), sel_bg: rgb(0x434C5E), gutter_bg: rgb(0x2E3440), gutter_fg: rgb(0x4C566A),
             margin_bg: rgb(0x2B303B), symbol: rgb(0x4C566A), guide: rgb(0x3B4252), brace_bg: rgb(0x5E4A57),
             smart_bg: rgb(0x445A4A), mark_bg: rgb(0x3A5A66), bookmark: rgb(0x88C0D0), fold: rgb(0x81A1C1),
-            caret: rgb(0xECEFF4), scroll_bg: rgb(0x2B303B), scroll_fg: rgb(0x4C566A), ..base
+            caret: rgb(0xECEFF4), scroll_bg: rgb(0x2B303B), scroll_fg: rgb(0x4C566A),
+            diff_chg: rgb(0x403858), diff_word: rgb(0x4D3C18), ..base
         },
         ThemeId::Monokai => Palette {
             line_bg: rgb(0x3E3D32), sel_bg: rgb(0x49483E), gutter_bg: rgb(0x272822), gutter_fg: rgb(0x90908A),
             margin_bg: rgb(0x23241E), symbol: rgb(0x5A5A50), guide: rgb(0x3B3A32), brace_bg: rgb(0x6A4A30),
             smart_bg: rgb(0x4A5A28), mark_bg: rgb(0x2C5A66), bookmark: rgb(0x66D9EF), fold: rgb(0xA0A090),
-            caret: rgb(0xF8F8F0), scroll_bg: rgb(0x23241E), scroll_fg: rgb(0x55554B), ..base
+            caret: rgb(0xF8F8F0), scroll_bg: rgb(0x23241E), scroll_fg: rgb(0x55554B),
+            diff_add: rgb(0x22381D), diff_chg: rgb(0x382F3F), diff_word: rgb(0x3E3115), ..base
         },
         ThemeId::Sepia => Palette {
             line_bg: rgb(0xEADFC4), sel_bg: rgb(0xD8C9A3), gutter_bg: rgb(0xE8DDC2), gutter_fg: rgb(0x9C8B6C),
             margin_bg: rgb(0xEFE5CD), symbol: rgb(0xC2B392), guide: rgb(0xDDD0B2), brace_bg: rgb(0xEBC0A8),
             smart_bg: rgb(0xCFDDA8), mark_bg: rgb(0xB9D8CF), bookmark: rgb(0x2F5D7C), fold: rgb(0x8A7A5C),
             scroll_bg: rgb(0xEFE5CD), scroll_fg: rgb(0xCDBE9C),
-            diff_add: rgb(0xCEE0B7), diff_del: rgb(0xF2D4C2), diff_chg: rgb(0xEADB99), diff_word: rgb(0xE2C66B), ..base
+            diff_add: rgb(0xCFE1B8), diff_del: rgb(0xF2D5C3), diff_chg: rgb(0xEADB99), diff_word: rgb(0xEBDAA4), ..base
         },
         ThemeId::HighContrast => Palette {
             line_bg: rgb(0x1A1A40), sel_bg: rgb(0x0000C0), gutter_bg: rgb(0x000000), gutter_fg: rgb(0xFFFF00),
             margin_bg: rgb(0x101010), symbol: rgb(0x808080), guide: rgb(0x606060), brace_bg: rgb(0x800000),
             smart_bg: rgb(0x006000), mark_bg: rgb(0x006060), bookmark: rgb(0x00FFFF), fold: rgb(0xFFFFFF),
             scroll_bg: rgb(0x000000), scroll_fg: rgb(0xC0C0C0),
-            diff_add: rgb(0x004000), diff_del: rgb(0x500000), diff_chg: rgb(0x404000), diff_word: rgb(0x606000), ..base
+            diff_add: rgb(0x004000), diff_del: rgb(0x500000), diff_chg: rgb(0x404000), diff_word: rgb(0x503D00), ..base
         },
         ThemeId::Win98 => Palette {
             line_bg: rgb(0xFFFFE8), sel_bg: rgb(0xA6CAF0), gutter_bg: rgb(0xC0C0C0), gutter_fg: rgb(0x000000),
             margin_bg: rgb(0xDFDFDF), symbol: rgb(0x808080), guide: rgb(0xC0C0C0), brace_bg: rgb(0xFFFF99),
             smart_bg: rgb(0xCCFFCC), mark_bg: rgb(0xC0FFFF), bookmark: rgb(0x000080), fold: rgb(0x000000),
             scroll_bg: rgb(0xDFDFDF), scroll_fg: rgb(0xC0C0C0), scroll_bevel: true,
-            diff_add: rgb(0xC0FFC0), diff_del: rgb(0xFFC0C0), diff_chg: rgb(0xFFFF80), diff_word: rgb(0xFFFF00), ..base
+            diff_add: rgb(0xC0FFC0), diff_del: rgb(0xFAD7D7), diff_chg: rgb(0xFFFF80), diff_word: rgb(0xFFFF00), ..base
         },
     }
 }
@@ -433,6 +435,17 @@ mod tests {
                 assert!(contrast(hex(c), hex(p.bg)) >= 1.05 || t == ThemeId::HighContrast && c != p.bg, "{t:?} {name}: kaum sichtbar");
             }
             assert!(p.diff_add != p.diff_del && p.diff_del != p.diff_chg && p.diff_add != p.diff_chg, "{t:?}");
+            // Syntaxfarben bleiben auf den Vergleichsfarben lesbar: mindestens 3, höchstens aber
+            // 85 % dessen, was sie auf dem normalen Hintergrund haben (Kommentare in Solarized
+            // liegen dort schon unter 3).
+            let s = syntax(t);
+            for (what, sc) in [("comment", s.comment), ("bad", s.bad)] {
+                let need = 3.0_f32.min(0.85 * contrast(sc, hex(p.bg)));
+                for (name, c) in [("add", p.diff_add), ("del", p.diff_del), ("chg", p.diff_chg), ("word", p.diff_word)] {
+                    let k = contrast(sc, hex(c));
+                    assert!(k >= need, "{t:?} {what} auf {name}: {k:.2} < {need:.2}");
+                }
+            }
         }
     }
 }

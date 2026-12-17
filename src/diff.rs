@@ -6,6 +6,8 @@
 use crate::doc::DocId;
 use similar::{Algorithm, DiffOp};
 use std::ops::Range;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
@@ -13,6 +15,10 @@ use std::time::{Duration, Instant};
 pub const DEADLINE: Duration = Duration::from_secs(2);
 /// Nach einer Änderung wird erst neu gerechnet, wenn beide Dokumente so lange ruhen.
 pub const EDIT_PAUSE: Duration = Duration::from_millis(300);
+/// Frist für die Wortunterschiede eines Zeilenpaars.
+const WORD_DEADLINE: Duration = Duration::from_millis(20);
+/// Längere Zeilen (in Zeichen) bekommen keine Wortunterschiede.
+pub const WORD_DIFF_MAX_CHARS: usize = 4000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HunkKind {
@@ -75,9 +81,16 @@ pub fn map_line(hunks: &[Hunk], from_left: bool, line: f64) -> f64 {
     de as f64 + (line - se as f64).max(0.0)
 }
 
-/// Geänderte Wörter zweier Zeilen als Zeichenbereiche (links, rechts).
-pub fn word_changes(a: &str, b: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
-    let d = similar::TextDiff::from_words(a, b);
+/// Zeichenbereiche geänderter Wörter: (links, rechts).
+pub type WordRanges = (Vec<Range<usize>>, Vec<Range<usize>>);
+
+/// Geänderte Wörter zweier Zeilen als Zeichenbereiche (links, rechts). Nach kurzer Frist wird
+/// das Ergebnis gröber; zu lange Zeilen bleiben ohne Wortunterschiede.
+pub fn word_changes(a: &str, b: &str) -> WordRanges {
+    if a.chars().count().max(b.chars().count()) > WORD_DIFF_MAX_CHARS {
+        return (Vec::new(), Vec::new());
+    }
+    let d = similar::TextDiff::configure().deadline(Instant::now() + WORD_DEADLINE).diff_words(a, b);
     let starts = |it: &mut dyn Iterator<Item = &str>| {
         let mut v = vec![0];
         for s in it {
@@ -123,11 +136,49 @@ pub struct Compare {
     /// `sync_v` vor dem Vergleich; wird am Ende wiederhergestellt.
     pub sync_before: bool,
     job: Option<(Receiver<JobResult>, (u64, u64))>,
+    /// Wortunterschiede je Zeilenpaar (links, rechts), gültig für die Fassungen im ersten Feld.
+    words: RefCell<((u64, u64), HashMap<(usize, usize), WordRanges>)>,
+    /// Im Test: wie oft Wortunterschiede wirklich berechnet wurden.
+    #[cfg(test)]
+    pub word_runs: std::cell::Cell<usize>,
 }
 
 impl Compare {
     pub fn new(left: DocId, right: DocId, sync_before: bool) -> Compare {
-        Compare { left, right, hunks: Vec::new(), revs: (u64::MAX, u64::MAX), current: None, sync_before, job: None }
+        Compare {
+            left,
+            right,
+            hunks: Vec::new(),
+            revs: (u64::MAX, u64::MAX),
+            current: None,
+            sync_before,
+            job: None,
+            words: RefCell::default(),
+            #[cfg(test)]
+            word_runs: Default::default(),
+        }
+    }
+
+    /// Wortunterschiede eines Zeilenpaars zu den Fassungen `revs` aus dem Zwischenspeicher.
+    /// Fehlt der Eintrag, wird er berechnet, solange `budget` noch nicht abgelaufen ist
+    /// (sonst `None`: im nächsten Bild weiter).
+    pub fn words(&self, revs: (u64, u64), pair: (usize, usize), texts: impl FnOnce() -> (String, String), budget: Instant) -> Option<WordRanges> {
+        let mut w = self.words.borrow_mut();
+        if w.0 != revs {
+            *w = (revs, HashMap::new());
+        }
+        if let Some(r) = w.1.get(&pair) {
+            return Some(r.clone());
+        }
+        if Instant::now() >= budget {
+            return None;
+        }
+        let (a, b) = texts();
+        let r = word_changes(&a, &b);
+        #[cfg(test)]
+        self.word_runs.set(self.word_runs.get() + 1);
+        w.1.insert(pair, r.clone());
+        Some(r)
     }
 
     /// Liegt schon ein Ergebnis vor? (`diff_lines` liefert immer mindestens einen Abschnitt.)
@@ -166,6 +217,7 @@ impl Compare {
             Ok((a, b, h)) => {
                 self.job = None;
                 if (a, b) == cur {
+                    self.words.borrow_mut().1.clear();
                     self.hunks = h;
                     self.revs = cur;
                     self.current = None;
@@ -228,6 +280,16 @@ mod tests {
     fn word_changes_count_chars_not_bytes() {
         let r = |a, b| a..b;
         assert_eq!(word_changes("größer als Öl", "größer als Ül"), (vec![r(11, 13)], vec![r(11, 13)]));
+    }
+
+    #[test]
+    fn word_cap_counts_chars_not_bytes() {
+        // 3000 Umlaute sind 6000 Bytes, aber nur 3000 Zeichen: noch unter der Grenze.
+        let a = format!("{} alt", "ä".repeat(3000));
+        let b = format!("{} neu", "ä".repeat(3000));
+        assert_eq!(word_changes(&a, &b).0.len(), 1);
+        let long = "x ".repeat(WORD_DIFF_MAX_CHARS);
+        assert_eq!(word_changes(&long, &format!("{long}y")), (Vec::new(), Vec::new()));
     }
 
     #[test]

@@ -1472,10 +1472,10 @@ Leim;3;
         }
     }
 
-    /// „Unterschied n von m“ bzw. „Keine Unterschiede“; `None` ohne Vergleich oder solange
-    /// der erste Auftrag läuft.
+    /// „Unterschied n von m“ bzw. „Keine Unterschiede“; `None` ohne Vergleich, solange der
+    /// erste Auftrag läuft oder solange die Bereiche nicht die verglichenen Dokumente zeigen.
     pub fn diff_status(&self) -> Option<String> {
-        let c = self.compare.as_ref().filter(|c| c.ready())?;
+        let c = self.compare_shown().filter(|c| c.ready())?;
         let ch = crate::diff::changes(&c.hunks);
         let m = ch.len();
         if m == 0 {

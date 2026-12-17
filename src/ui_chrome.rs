@@ -763,7 +763,9 @@ impl App {
         }
         let (out, resp) = editor::show(&mut child, doc, view, &self.settings.ed, metrics, &pal, &decor.0);
         // Die Markierungen galten den vorher geschätzten Zeilen; weicht das Bild ab, gleich nachzeichnen.
-        if decor.1.as_ref().is_some_and(|l| !(l.start <= out.lines.start && out.lines.end <= l.end)) {
+        // Leeres Bild (keine Höhe): nichts nachzuzeichnen, sonst liefe das jedes Bild weiter.
+        let off = |l: &std::ops::Range<usize>| !(l.start <= out.lines.start && out.lines.end <= l.end);
+        if !out.lines.is_empty() && decor.1.as_ref().is_some_and(off) {
             ui.ctx().request_repaint();
         }
         // Im Vergleich folgt die andere Seite über die Zuordnung der Abschnitte.
@@ -1879,8 +1881,8 @@ fn group_with(n: usize, sep: &str) -> String {
     out
 }
 
-/// Längere Zeilen bekommen im Vergleich keine Wortunterschiede (Rechenzeit pro Bild).
-const WORD_DIFF_MAX_CHARS: usize = 4000;
+/// So lange darf ein Bild neue Wortunterschiede berechnen; der Rest folgt im nächsten Bild.
+const WORD_DIFF_BUDGET: std::time::Duration = std::time::Duration::from_millis(4);
 
 impl App {
     /// Markierungen des Vergleichs für den sichtbaren Teil eines Bereichs, dazu die Zeilen, für
@@ -1895,6 +1897,9 @@ impl App {
         let vis = editor::visible_lines(doc, view(pane));
         let side = |h: &diff::Hunk| if left { h.left.clone() } else { h.right.clone() };
         let first = c.hunks.partition_point(|h| side(h).end <= vis.start);
+        let revs = (dl.rev, dr.rev);
+        let budget = std::time::Instant::now() + WORD_DIFF_BUDGET;
+        let mut unfinished = false;
         for h in c.hunks[first..].iter().take_while(|h| side(h).start < vis.end) {
             let color = match (h.kind, left) {
                 (HunkKind::Removed, true) => pal.diff_del,
@@ -1915,16 +1920,18 @@ impl App {
                 if ll >= dl.lines() || rl >= dr.lines() {
                     break;
                 }
-                let (a, b) = (dl.line_text(ll), dr.line_text(rl));
-                if a.len().max(b.len()) > WORD_DIFF_MAX_CHARS {
+                let Some((wa, wb)) = c.words(revs, (ll, rl), || (dl.line_text(ll), dr.line_text(rl)), budget) else {
+                    unfinished = true;
                     continue;
-                }
-                let (wa, wb) = diff::word_changes(&a, &b);
+                };
                 let base = doc.line_start(k);
                 for r in if left { wa } else { wb } {
                     decor.char_bg.push((base + r.start..base + r.end, pal.diff_word));
                 }
             }
+        }
+        if unfinished {
+            self.ctx.request_repaint();
         }
         (decor, Some(vis))
     }
