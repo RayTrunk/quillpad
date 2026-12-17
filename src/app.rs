@@ -2320,7 +2320,13 @@ Leim;3;
                     v.sels = sels;
                 }
             }
-            Action::ToggleSyncV => self.sync_v = !self.sync_v,
+            Action::ToggleSyncV => {
+                self.sync_v = !self.sync_v;
+                // Während eines Vergleichs gewählt: gilt auch nach dessen Ende.
+                if let Some(c) = &mut self.compare {
+                    c.sync_before = self.sync_v;
+                }
+            }
             Action::ToggleSyncH => self.sync_h = !self.sync_h,
             Action::ToggleMap => self.show_map = !self.show_map,
             Action::ToggleFuncs => self.show_funcs = !self.show_funcs,

@@ -137,7 +137,8 @@ pub struct Compare {
     pub revs: (u64, u64),
     /// Index in `changes(&hunks)` des zuletzt angesprungenen Unterschieds.
     pub current: Option<usize>,
-    /// `sync_v` vor dem Vergleich; wird am Ende wiederhergestellt.
+    /// `sync_v` vor dem Vergleich (oder wie der Nutzer es währenddessen gestellt hat); wird am
+    /// Ende wiederhergestellt.
     pub sync_before: bool,
     job: Option<Receiver<JobResult>>,
     /// Wortunterschiede je Zeilenpaar (links, rechts), gültig für die Fassungen im ersten Feld.

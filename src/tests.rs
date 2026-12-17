@@ -3350,6 +3350,22 @@ fn compare_recomputes_after_edits_and_ends() {
 }
 
 #[test]
+fn ending_the_compare_keeps_a_sync_toggle_made_during_it() {
+    let mut r = Rig::new();
+    assert!(!r.app.sync_v);
+    start_compare(&mut r);
+    assert!(r.app.sync_v, "Vergleich schaltet gemeinsames Scrollen ein");
+    r.act(Action::ToggleSyncV);
+    r.act(Action::ToggleSyncV);
+    r.act(Action::CompareEnd);
+    assert!(r.app.sync_v, "zuletzt gewählter Zustand bleibt");
+    start_compare(&mut r);
+    r.act(Action::ToggleSyncV);
+    r.act(Action::CompareEnd);
+    assert!(!r.app.sync_v);
+}
+
+#[test]
 fn closing_a_compared_doc_ends_the_compare() {
     let mut r = Rig::new();
     let (left, _) = start_compare(&mut r);
