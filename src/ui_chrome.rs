@@ -1,6 +1,7 @@
 //! Fensteraufbau: Schriften, Farben, Menüs, Werkzeugleiste, Tabs, Statuszeile und Tastenkürzel.
 use crate::app::{Action, App, HashKind};
 use crate::commands::Cmd;
+use crate::diff::{self, HunkKind};
 use crate::editor;
 use crate::fileio::{self, Enc, Eol};
 use crate::highlight;
@@ -325,6 +326,9 @@ pub fn shortcuts() -> Vec<Shortcut> {
         sc!("F2", "shortcut.bm_next", false, A::BookmarkNext),
         sc!("Shift+F2", "shortcut.bm_prev", false, A::BookmarkPrev),
         sc!("Ctrl+Shift+M", "md.menu", false, A::ToggleMarkdownPreview),
+        sc!("Ctrl+Shift+D", "diff.menu", false, A::CompareDialog),
+        sc!("F8", "diff.next", false, A::DiffNext),
+        sc!("Shift+F8", "diff.prev", false, A::DiffPrev),
         sc!("F11", "menu.fullscreen", false, A::ToggleFullscreen),
         sc!("Alt+0", "menu.fold_all", false, A::FoldAll),
         sc!("Alt+Shift+0", "menu.unfold_all", false, A::UnfoldAll),
@@ -719,6 +723,7 @@ impl App {
             edit_outer.shrink(1.0)
         };
         let pal = self.palette();
+        let decor = self.diff_decor(pane, &pal);
         let p = &mut self.panes[pane];
         let i = p.active.min(p.tabs.len() - 1);
         let view = &mut p.tabs[i];
@@ -756,7 +761,14 @@ impl App {
             }
             return;
         }
-        let (out, resp) = editor::show(&mut child, doc, view, &self.settings.ed, metrics, &pal);
+        let (out, resp) = editor::show(&mut child, doc, view, &self.settings.ed, metrics, &pal, &decor.0);
+        // Die Markierungen galten den vorher geschätzten Zeilen; weicht das Bild ab, gleich nachzeichnen.
+        if decor.1.as_ref().is_some_and(|l| !(l.start <= out.lines.start && out.lines.end <= l.end)) {
+            ui.ctx().request_repaint();
+        }
+        // Im Vergleich folgt die andere Seite über die Zuordnung der Abschnitte.
+        let top_line = out.scrolled.map(|(top, _)| editor::row_to_line_f(doc, view, top));
+        let mapped = top_line.and_then(|l| Some(diff::map_line(&self.compare_shown()?.hunks, pane == 0, l)));
         if out.focused {
             self.active_pane = pane;
         }
@@ -778,7 +790,10 @@ impl App {
                 let a = other.active;
                 if let Some(o) = other.tabs.get_mut(a) {
                     if self.sync_v {
-                        o.top_row = top;
+                        o.top_row = match (mapped, self.docs.get(&o.doc)) {
+                            (Some(line), Some(od)) => editor::line_to_row_f(od, o, line),
+                            _ => top,
+                        };
                     }
                     if self.sync_h {
                         o.scroll_x = x;
@@ -1157,6 +1172,7 @@ impl App {
         let can_md = md_on || crate::ui_preview::pane0_is_markdown(self);
         let (cur_table, can_table) = (self.cur_view().table.is_some(), !self.cur_doc().large);
         let table_cmds = self.table_cmd_state();
+        let cmp_on = self.compare.is_some();
         let p = &mut self.pending;
 
         ui.menu_button(crate::t!("menu.file"), |ui| {
@@ -1316,6 +1332,10 @@ impl App {
                 check(ui, p, &crate::t!("menu.sync_v"), sync_v, "", Action::ToggleSyncV);
                 check(ui, p, &crate::t!("menu.sync_h"), sync_h, "", Action::ToggleSyncH);
             });
+            mi(ui, p, &crate::t!("diff.menu"), "Ctrl+Shift+D", Action::CompareDialog);
+            mi_en(ui, p, &crate::t!("diff.end"), "", cmp_on, Action::CompareEnd);
+            mi_en(ui, p, &crate::t!("diff.next"), "F8", cmp_on, Action::DiffNext);
+            mi_en(ui, p, &crate::t!("diff.prev"), "Shift+F8", cmp_on, Action::DiffPrev);
             ui.menu_button(crate::t!("menu.tabs"), |ui| {
                 ui.set_min_width(190.0);
                 mi(ui, p, &crate::t!("menu.next_tab"), "Ctrl+Tab", Action::NextTab);
@@ -1632,6 +1652,7 @@ impl App {
             ui.ctx().request_repaint_after(left);
             Some(s.clone())
         });
+        let diff_st = self.diff_status();
         let cur_lang = d.hl.language.clone();
         let lang = cur_lang.clone().unwrap_or_else(|| crate::t!("common.plain_text"));
         let counts = crate::t!("status.counts", chars = group(d.len()), lines = group(d.lines()));
@@ -1721,6 +1742,11 @@ impl App {
         let ui = &mut lc;
         let r = ui.label(txt(&pos)).rect;
         frame(ui, r);
+        if let Some(ds) = &diff_st {
+            dot(ui);
+            let r = ui.label(txt(ds)).rect;
+            frame(ui, r);
+        }
         if let Some(s) = &csv {
             if let Some(cf) = &col_field {
                 dot(ui);
@@ -1851,6 +1877,57 @@ fn group_with(n: usize, sep: &str) -> String {
         out.push(ch);
     }
     out
+}
+
+/// Längere Zeilen bekommen im Vergleich keine Wortunterschiede (Rechenzeit pro Bild).
+const WORD_DIFF_MAX_CHARS: usize = 4000;
+
+impl App {
+    /// Markierungen des Vergleichs für den sichtbaren Teil eines Bereichs, dazu die Zeilen, für
+    /// die sie berechnet wurden. Leer, solange die Bereiche nicht die verglichenen Dokumente zeigen.
+    pub(crate) fn diff_decor(&self, pane: usize, pal: &editor::Palette) -> (editor::Decor, Option<std::ops::Range<usize>>) {
+        let mut decor = editor::Decor::default();
+        let Some(c) = self.compare_shown() else { return (decor, None) };
+        let view = |p: usize| &self.panes[p].tabs[self.panes[p].active];
+        let (Some(dl), Some(dr)) = (self.docs.get(&c.left), self.docs.get(&c.right)) else { return (decor, None) };
+        let left = pane == 0;
+        let doc = if left { dl } else { dr };
+        let vis = editor::visible_lines(doc, view(pane));
+        let side = |h: &diff::Hunk| if left { h.left.clone() } else { h.right.clone() };
+        let first = c.hunks.partition_point(|h| side(h).end <= vis.start);
+        for h in c.hunks[first..].iter().take_while(|h| side(h).start < vis.end) {
+            let color = match (h.kind, left) {
+                (HunkKind::Removed, true) => pal.diff_del,
+                (HunkKind::Added, false) => pal.diff_add,
+                (HunkKind::Changed, _) => pal.diff_chg,
+                _ => continue,
+            };
+            let lines = side(h);
+            decor.line_bg.push((lines.clone(), color));
+            if h.kind != HunkKind::Changed || h.left.len() != h.right.len() {
+                continue;
+            }
+            // Zeilenpaare: gleich viele Zeilen links und rechts, nur die sichtbaren.
+            for k in lines.start.max(vis.start)..lines.end.min(vis.end) {
+                let off = k - lines.start;
+                let (ll, rl) = (h.left.start + off, h.right.start + off);
+                // Das Ergebnis kann älter sein als der Text: nur vorhandene Zeilen.
+                if ll >= dl.lines() || rl >= dr.lines() {
+                    break;
+                }
+                let (a, b) = (dl.line_text(ll), dr.line_text(rl));
+                if a.len().max(b.len()) > WORD_DIFF_MAX_CHARS {
+                    continue;
+                }
+                let (wa, wb) = diff::word_changes(&a, &b);
+                let base = doc.line_start(k);
+                for r in if left { wa } else { wb } {
+                    decor.char_bg.push((base + r.start..base + r.end, pal.diff_word));
+                }
+            }
+        }
+        (decor, Some(vis))
+    }
 }
 
 #[cfg(test)]

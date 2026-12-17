@@ -81,6 +81,12 @@ pub struct Palette {
     pub scroll_fg: Color32,
     /// Bildlaufleisten mit klassischer 3D-Kante.
     pub scroll_bevel: bool,
+    /// Vergleich: links entfernte, rechts hinzugefügte, beidseitig geänderte Zeilen.
+    pub diff_add: Color32,
+    pub diff_del: Color32,
+    pub diff_chg: Color32,
+    /// Vergleich: geänderte Wörter innerhalb geänderter Zeilen.
+    pub diff_word: Color32,
 }
 
 impl Palette {
@@ -104,6 +110,10 @@ impl Palette {
             scroll_bg: Color32::from_rgb(0xF7, 0xF7, 0xF7),
             scroll_fg: Color32::from_rgb(0xCC, 0xCC, 0xCC),
             scroll_bevel: false,
+            diff_add: Color32::from_rgb(0xDD, 0xF4, 0xE4),
+            diff_del: Color32::from_rgb(0xFB, 0xE1, 0xE1),
+            diff_chg: Color32::from_rgb(0xFF, 0xF1, 0xC2),
+            diff_word: Color32::from_rgb(0xF3, 0xCF, 0x6E),
         }
     }
     pub fn dark() -> Palette {
@@ -126,6 +136,10 @@ impl Palette {
             scroll_bg: Color32::from_rgb(0x28, 0x28, 0x28),
             scroll_fg: Color32::from_rgb(0x55, 0x55, 0x55),
             scroll_bevel: false,
+            diff_add: Color32::from_rgb(0x22, 0x40, 0x2C),
+            diff_del: Color32::from_rgb(0x4A, 0x25, 0x27),
+            diff_chg: Color32::from_rgb(0x45, 0x40, 0x1F),
+            diff_word: Color32::from_rgb(0x6A, 0x5A, 0x1C),
         }
     }
 }
@@ -364,6 +378,40 @@ impl RowMap {
         }
         l
     }
+}
+
+/// Reihe (mit Bruchteil) -> Zeile (mit Bruchteil); der Bruchteil verteilt sich gleichmäßig
+/// über die Reihen einer umbrochenen Zeile.
+pub fn row_to_line_f(doc: &Document, v: &View, row: f64) -> f64 {
+    let (l, _) = v.map.row_to_line(row.max(0.0).floor() as u64, doc);
+    let r0 = v.map.line_to_row(l) as f64;
+    let n = v.map.line_to_row(l + 1).saturating_sub(v.map.line_to_row(l)).max(1) as f64;
+    l as f64 + ((row - r0) / n).clamp(0.0, 1.0)
+}
+
+/// Umkehrung von `row_to_line_f` mit derselben Aufteilung.
+pub fn line_to_row_f(doc: &Document, v: &View, line: f64) -> f64 {
+    let l = (line.max(0.0).floor() as usize).min(doc.lines().saturating_sub(1));
+    let r0 = v.map.line_to_row(l) as f64;
+    let n = v.map.line_to_row(l + 1).saturating_sub(v.map.line_to_row(l)).max(1) as f64;
+    r0 + (line - l as f64).max(0.0) * n
+}
+
+/// Zeilen, die das nächste Bild voraussichtlich zeigt (aus Bildlauf und Höhe des letzten Bildes).
+pub fn visible_lines(doc: &Document, v: &View) -> std::ops::Range<usize> {
+    let top = v.top_row.max(0.0);
+    let (a, _) = v.map.row_to_line(top.floor() as u64, doc);
+    let (b, _) = v.map.row_to_line((top + v.page_rows as f64 + 1.0).ceil() as u64, doc);
+    a..(b + 1).min(doc.lines())
+}
+
+/// Zusätzliche Hintergründe, die nicht aus dem Dokument selbst kommen (z. B. Vergleich).
+#[derive(Default)]
+pub struct Decor {
+    /// Zeilenbereiche (Dokumentzeilen) mit Hintergrund über die ganze Breite.
+    pub line_bg: Vec<(std::ops::Range<usize>, Color32)>,
+    /// Zeichenbereiche (absolute Zeichenindizes) mit Hintergrund.
+    pub char_bg: Vec<(std::ops::Range<usize>, Color32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -611,6 +659,8 @@ pub struct EditorOut {
     pub zoom: f32,
     pub context_menu: bool,
     pub scrolled: Option<(f64, f32)>,
+    /// Gezeichnete Dokumentzeilen.
+    pub lines: std::ops::Range<usize>,
 }
 
 struct VisRow {
@@ -626,7 +676,7 @@ const SCROLL_W: f32 = 16.0;
 const CARET_BLINK_SECS: f64 = 0.53;
 const CARET_WIDTH: f32 = 1.0;
 
-pub fn show(ui: &mut Ui, doc: &mut Document, v: &mut View, o: &EdOpts, m: &mut Metrics, pal: &Palette) -> (EditorOut, egui::Response) {
+pub fn show(ui: &mut Ui, doc: &mut Document, v: &mut View, o: &EdOpts, m: &mut Metrics, pal: &Palette, decor: &Decor) -> (EditorOut, egui::Response) {
     let mut out = EditorOut { zoom: 1.0, ..Default::default() };
     let rect = ui.max_rect();
     let ctx = ui.ctx().clone();
@@ -673,14 +723,17 @@ pub fn show(ui: &mut Ui, doc: &mut Document, v: &mut View, o: &EdOpts, m: &mut M
     out.focused = has_focus;
     let now = ui.input(|i| i.time);
 
-    // Mausrad
+    // Mausrad; es zählt wie die Bildlaufleisten als Bildlauf durch den Nutzer (`out.scrolled`).
+    let mut wheel = false;
     if ui.rect_contains_pointer(rect) {
         let (delta, zoom) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta()));
         if delta.y != 0.0 {
             v.top_row -= (delta.y / m.line_h) as f64;
+            wheel = true;
         }
         if delta.x != 0.0 && !o.wrap {
             v.scroll_x -= delta.x;
+            wheel = true;
         }
         if zoom != 1.0 {
             out.zoom = zoom;
@@ -944,6 +997,10 @@ pub fn show(ui: &mut Ui, doc: &mut Document, v: &mut View, o: &EdOpts, m: &mut M
         }
     }
 
+    if let (Some(a), Some(b)) = (rows.first(), rows.last()) {
+        out.lines = a.line..b.line + 1;
+    }
+
     // Farben in kleinen Portionen berechnen
     if let (Some(a), Some(b)) = (rows.first().map(|r| r.line), rows.last().map(|r| r.line)) {
         if !doc.hl.ensure(&doc.text, a, b + 1, Duration::from_millis(12)) {
@@ -982,6 +1039,11 @@ pub fn show(ui: &mut Ui, doc: &mut Document, v: &mut View, o: &EdOpts, m: &mut M
         if o.highlight_line && r.line == main_line && !any_selection {
             clip_text.rect_filled(row_rect, 0.0, pal.line_bg);
         }
+        for (lines, color) in &decor.line_bg {
+            if lines.contains(&r.line) {
+                clip_text.rect_filled(row_rect, 0.0, *color);
+            }
+        }
 
         // Spaltenpositionen dieser Reihe
         let mut xs: Vec<f32> = Vec::with_capacity(r.end - r.start + 1);
@@ -1010,6 +1072,9 @@ pub fn show(ui: &mut Ui, doc: &mut Document, v: &mut View, o: &EdOpts, m: &mut M
             );
         };
 
+        for (range, color) in &decor.char_bg {
+            paint_range(range.start, range.end, *color, &clip_text);
+        }
         // Dauerhafte Markierungen
         if !doc.marks.is_empty() {
             let idx = doc.marks.partition_point(|mk| mk.1 <= abs_start);
@@ -1351,7 +1416,7 @@ pub fn show(ui: &mut Ui, doc: &mut Document, v: &mut View, o: &EdOpts, m: &mut M
     } else {
         v.scroll_x = 0.0;
     }
-    if before != (v.top_row, v.scroll_x) {
+    if wheel || before != (v.top_row, v.scroll_x) {
         out.scrolled = Some((v.top_row, v.scroll_x));
     }
     (out, resp)
@@ -1509,5 +1574,19 @@ fn paint_thumb(p: &egui::Painter, thumb: Rect, pal: &Palette) {
         crate::theme::bevel(p, t, true);
     } else {
         p.rect_filled(thumb, 2.0, pal.scroll_fg);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_to_line_and_back_without_wrap() {
+        let text: String = (0..10).map(|i| format!("Zeile {i}\n")).collect();
+        let doc = Document::new(1, "a".into(), text.trim_end(), crate::fileio::Enc::Utf8, crate::fileio::Eol::Lf);
+        let v = View::new(1, doc.rev);
+        assert_eq!(row_to_line_f(&doc, &v, 3.5), 3.5);
+        assert_eq!(line_to_row_f(&doc, &v, 3.5), 3.5);
     }
 }

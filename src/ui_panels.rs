@@ -1024,6 +1024,45 @@ impl App {
                 });
             }
             Dialog::Print(p) => keep = self.draw_print(ctx, p),
+            Dialog::ComparePick { selected } => {
+                let docs = self.compare_candidates();
+                let mut go = None;
+                center(&t!("diff.pick_title")).show(ctx, |ui| {
+                    ui.set_max_width(420.0);
+                    if docs.is_empty() {
+                        ui.label(t!("diff.no_other"));
+                        ui.add_space(8.0);
+                        if ui.button(t!("dialog.ok")).clicked() || esc {
+                            keep = false;
+                        }
+                        return;
+                    }
+                    ui.label(t!("diff.pick_hint"));
+                    ui.add_space(6.0);
+                    *selected = (*selected).min(docs.len() - 1);
+                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                        for (i, (_, name)) in docs.iter().enumerate() {
+                            let r = ui.selectable_value(selected, i, name.as_str());
+                            if r.double_clicked() {
+                                go = Some(docs[i].0);
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(t!("diff.compare")).clicked() {
+                            go = Some(docs[*selected].0);
+                        }
+                        if ui.button(t!("dialog.cancel")).clicked() || esc {
+                            keep = false;
+                        }
+                    });
+                });
+                if let Some(id) = go {
+                    keep = false;
+                    self.pending.push(Action::CompareWith(id));
+                }
+            }
         }
         if keep && self.dialog.is_none() {
             self.dialog = Some(dialog);

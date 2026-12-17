@@ -3149,3 +3149,187 @@ fn activating_a_doc_in_hidden_pane_ends_the_preview() {
     assert_eq!(r.app.active_pane, 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// Wartet, bis der Vergleich ein Ergebnis hat und kein Auftrag mehr läuft.
+fn wait_compare(r: &mut Rig) {
+    for _ in 0..300 {
+        r.frames(1);
+        if r.app.diff_status().is_some() && r.app.compare.as_ref().is_some_and(|c| !c.busy()) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("Vergleich wurde nicht fertig");
+}
+
+/// Zwei Dokumente vergleichen: links "a..f", rechts mit geänderter zweiter und angefügter Zeile.
+fn start_compare(r: &mut Rig) -> (crate::doc::DocId, crate::doc::DocId) {
+    r.set_text("a\nb\nc\nd\ne\nf");
+    let left = r.app.cur_id();
+    r.key(Key::N, Modifiers::CTRL);
+    r.set_text("a\nB\nc\nd\ne\nf\ng");
+    let right = r.app.cur_id();
+    r.app.activate_doc(left);
+    r.key(Key::Home, Modifiers::CTRL);
+    r.act(Action::CompareWith(right));
+    wait_compare(r);
+    (left, right)
+}
+
+#[test]
+fn compare_two_docs_and_jump_between_changes() {
+    let mut r = Rig::new();
+    let (left, right) = start_compare(&mut r);
+    assert_eq!(r.app.panes[0].tabs[r.app.panes[0].active].doc, left);
+    assert_eq!(r.app.panes[1].tabs[r.app.panes[1].active].doc, right);
+    r.key(Key::F8, Modifiers::NONE);
+    assert_eq!(r.app.diff_status().as_deref(), Some("Unterschied 1 von 2"));
+    assert!(r.shown_text().contains("Unterschied 1 von 2"));
+    r.key(Key::F8, Modifiers::NONE);
+    assert_eq!(r.app.diff_status().as_deref(), Some("Unterschied 2 von 2"));
+    r.key(Key::F8, Modifiers::NONE);
+    assert_eq!(r.app.diff_status().as_deref(), Some("Unterschied 1 von 2"));
+    r.key(Key::F8, Modifiers::SHIFT);
+    assert_eq!(r.app.diff_status().as_deref(), Some("Unterschied 2 von 2"));
+    // Beide Schreibmarken stehen am Anfang ihres Abschnitts: links hinter der letzten Zeile
+    // gibt es keine Zeile 6, also die letzte.
+    let line = |r: &Rig, pane: usize| {
+        let p = &r.app.panes[pane];
+        let v = &p.tabs[p.active];
+        r.app.docs[&v.doc].text.char_to_line(v.sels.main().head)
+    };
+    assert_eq!((line(&r, 0), line(&r, 1)), (5, 6));
+}
+
+#[test]
+fn compare_recomputes_after_edits_and_ends() {
+    let mut r = Rig::new();
+    let sync_before = r.app.sync_v;
+    let (_, right) = start_compare(&mut r);
+    assert!(r.app.sync_v);
+    assert_eq!(r.app.compare.as_ref().map(|c| crate::diff::changes(&c.hunks).len()), Some(2));
+    // Im rechten Dokument "B" zu "b" machen.
+    r.act(Action::ActivateTab(1, r.app.panes[1].active));
+    assert_eq!(r.app.cur_id(), right);
+    r.act(Action::Cmd(Cmd::SelectAll));
+    r.act(Action::Cmd(Cmd::Paste("a\nb\nc\nd\ne\nf\ng".into())));
+    std::thread::sleep(std::time::Duration::from_millis(350));
+    for _ in 0..300 {
+        r.frames(1);
+        let c = r.app.compare.as_ref().unwrap();
+        if c.revs.1 == r.app.docs[&right].rev && !c.busy() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(r.app.compare.as_ref().map(|c| crate::diff::changes(&c.hunks).len()), Some(1), "nur noch \"g\"");
+    r.act(Action::CompareEnd);
+    assert!(r.app.compare.is_none());
+    assert_eq!(r.app.sync_v, sync_before);
+
+    // Gleiche Texte: keine Unterschiede.
+    r.act(Action::ActivateTab(0, r.app.panes[0].active));
+    r.set_text("a\nb\nc\nd\ne\nf\ng");
+    r.act(Action::CompareWith(right));
+    wait_compare(&mut r);
+    assert_eq!(r.app.diff_status().as_deref(), Some("Keine Unterschiede"));
+}
+
+#[test]
+fn closing_a_compared_doc_ends_the_compare() {
+    let mut r = Rig::new();
+    let (left, _) = start_compare(&mut r);
+    let i = r.app.panes[1].active;
+    r.act(Action::CloseTab(1, i));
+    assert!(r.app.compare.is_none());
+    assert!(!r.app.sync_v);
+    // Auch ein ganz geschlossenes Dokument beendet den Vergleich, ohne Absturz.
+    let (_, right) = start_compare(&mut r);
+    assert!(r.app.compare.is_some());
+    r.app.close_doc_everywhere(left);
+    r.frames(2);
+    assert!(r.app.compare.is_none());
+    assert!(r.app.docs.contains_key(&right));
+}
+
+#[test]
+fn compare_and_markdown_preview_exclude_each_other() {
+    let dir = temp_dir("cmpmd");
+    let f = dir.join("a.md");
+    std::fs::write(&f, "# Titel\n\nText").unwrap();
+    let mut r = Rig::new();
+    r.app.open_path(&f);
+    r.frames(2);
+    let md = r.app.cur_id();
+    r.key(Key::N, Modifiers::CTRL);
+    let other = r.app.cur_id();
+    r.app.activate_doc(md);
+    r.key(Key::M, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(r.app.md_preview.is_some());
+    r.act(Action::CompareWith(other));
+    assert!(r.app.md_preview.is_none(), "Vergleich beendet die Vorschau");
+    assert!(r.app.compare.is_some());
+    r.act(Action::ActivateTab(0, r.app.panes[0].active));
+    r.key(Key::M, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(r.app.md_preview.is_some());
+    assert!(r.app.compare.is_none(), "Vorschau beendet den Vergleich");
+    assert!(!r.app.sync_v);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn compare_pick_dialog_lists_other_docs() {
+    let mut r = Rig::new();
+    r.key(Key::D, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(r.shown_text().contains("Es ist kein anderes Dokument offen."));
+    r.app.dialog = None;
+    r.key(Key::N, Modifiers::CTRL);
+    let shown = r.shown_text();
+    let (before1, before2) = (shown.matches("Unbenannt 1").count(), shown.matches("Unbenannt 2").count());
+    r.key(Key::D, Modifiers::CTRL | Modifiers::SHIFT);
+    let shown = r.shown_text();
+    assert!(shown.contains("Das aktive Dokument steht links"), "{shown}");
+    assert_eq!(shown.matches("Unbenannt 1").count(), before1 + 1, "Eintrag in der Liste: {shown}");
+    assert_eq!(shown.matches("Unbenannt 2").count(), before2, "das aktive Dokument steht nicht in der Liste");
+}
+
+#[test]
+fn compare_marks_changed_lines_and_words() {
+    let mut r = Rig::new();
+    start_compare(&mut r);
+    let pal = r.app.palette();
+    let (l, _) = r.app.diff_decor(0, &pal);
+    assert_eq!(l.line_bg, vec![(1..2, pal.diff_chg)]);
+    // "b" -> "B": das Wort in Zeile 1 (Zeichen 2) ist geändert.
+    assert_eq!(l.char_bg, vec![(2..3, pal.diff_word)]);
+    let (rd, _) = r.app.diff_decor(1, &pal);
+    assert_eq!(rd.line_bg, vec![(1..2, pal.diff_chg), (6..7, pal.diff_add)]);
+    // Zeigt Bereich 0 ein anderes Dokument, gibt es keine Markierungen.
+    r.act(Action::ActivateTab(0, 1));
+    assert!(r.app.diff_decor(0, &pal).0.line_bg.is_empty());
+}
+
+#[test]
+fn compare_scrolls_related_lines_side_by_side() {
+    let mut r = Rig::new();
+    let body: String = (0..200).map(|i| format!("Zeile {i}\n")).collect();
+    r.set_text(&body);
+    let left = r.app.cur_id();
+    r.key(Key::N, Modifiers::CTRL);
+    let extra: String = (0..40).map(|i| format!("Neu {i}\n")).collect();
+    r.set_text(&format!("{extra}{body}"));
+    let right = r.app.cur_id();
+    r.app.activate_doc(left);
+    r.act(Action::CompareWith(right));
+    wait_compare(&mut r);
+    // Mausrad über der linken Hälfte.
+    let p = pos2(250.0, 300.0);
+    r.frame_with(vec![Event::PointerMoved(p)]);
+    for _ in 0..5 {
+        r.frame_with(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: vec2(0.0, -10.0), modifiers: Modifiers::NONE }]);
+    }
+    r.frames(10);
+    let top = |r: &Rig, pane: usize| r.app.panes[pane].tabs[r.app.panes[pane].active].top_row;
+    assert!(top(&r, 0) > 5.0, "links gescrollt: {}", top(&r, 0));
+    assert!((top(&r, 1) - (top(&r, 0) + 40.0)).abs() < 0.01, "rechts {} zu links {}", top(&r, 1), top(&r, 0));
+}

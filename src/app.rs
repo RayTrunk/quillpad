@@ -120,6 +120,13 @@ pub enum Action {
     ToggleTable,
     /// Markdown-Vorschau in der rechten Hälfte ein- oder ausschalten.
     ToggleMarkdownPreview,
+    /// Auswahl „Vergleichen mit …“ öffnen.
+    CompareDialog,
+    /// Aktives Dokument (links) mit diesem Dokument (rechts) vergleichen.
+    CompareWith(DocId),
+    CompareEnd,
+    DiffNext,
+    DiffPrev,
     /// Befehl der Tabellenansicht (Menü „Tabelle“, Kontextmenü, Kürzel).
     Table(crate::ui_table::TableCmd),
     /// Trennzeichen oder Kopfzeile eines CSV-Dokuments umstellen (Statusleiste); der Text bleibt.
@@ -181,6 +188,8 @@ pub enum Dialog {
         plan: Result<crate::update::kind::Plan, crate::update::kind::Fallback>,
     },
     Print(Box<crate::ui_print::PrintUi>),
+    /// „Vergleichen mit …“; `selected` ist der Index in `App::compare_candidates`.
+    ComparePick { selected: usize },
 }
 
 pub struct Shot {
@@ -206,6 +215,8 @@ pub struct App {
     pub split_frac: f32,
     /// Markdown-Vorschau (rechte Hälfte); `None` = aus.
     pub md_preview: Option<crate::ui_preview::Preview>,
+    /// Laufender Vergleich zweier Dokumente (links Bereich 0, rechts Bereich 1).
+    pub compare: Option<crate::diff::Compare>,
     pub metrics: Option<Metrics>,
     pub rebuild_metrics: bool,
     pub style_dirty: bool,
@@ -285,6 +296,7 @@ impl App {
             active_pane: 0,
             split_frac: 0.5,
             md_preview: None,
+            compare: None,
             metrics: None,
             rebuild_metrics: false,
             style_dirty: true,
@@ -1333,6 +1345,153 @@ Leim;3;
         }
     }
 
+    // ---------- Vergleich ----------
+
+    /// Andere offene Dokumente für „Vergleichen mit …“, in der Reihenfolge der Tabs.
+    pub fn compare_candidates(&self) -> Vec<(DocId, String)> {
+        let cur = self.cur_id();
+        let mut seen = HashSet::from([cur]);
+        let mut out = Vec::new();
+        for v in self.panes.iter().flat_map(|p| p.tabs.iter()) {
+            if seen.insert(v.doc) {
+                if let Some(d) = self.docs.get(&v.doc) {
+                    out.push((v.doc, d.name()));
+                }
+            }
+        }
+        out
+    }
+
+    /// Vergleich starten: links das aktive Dokument in Bereich 0, rechts `id` in Bereich 1.
+    pub fn compare_with(&mut self, id: DocId) {
+        let left = self.cur_id();
+        if id == left || !self.docs.contains_key(&id) {
+            return;
+        }
+        self.commit_table_edits(false);
+        self.md_preview = None;
+        self.end_compare();
+        for (pane, doc) in [(0, left), (1, id)] {
+            match self.panes[pane].tabs.iter().position(|v| v.doc == doc) {
+                Some(i) => self.panes[pane].active = i,
+                None => self.add_view(pane, doc),
+            }
+        }
+        self.activate_pane(0);
+        self.focus_editor();
+        self.compare = Some(crate::diff::Compare::new(left, id, self.sync_v));
+        self.sync_v = true;
+        self.start_compare_job();
+    }
+
+    pub fn end_compare(&mut self) {
+        if let Some(c) = self.compare.take() {
+            self.sync_v = c.sync_before;
+        }
+    }
+
+    fn start_compare_job(&mut self) {
+        let Some(c) = self.compare.as_mut() else { return };
+        let (Some(l), Some(r)) = (self.docs.get(&c.left), self.docs.get(&c.right)) else { return };
+        let ctx = self.ctx.clone();
+        c.start(l.full_text(), r.full_text(), (l.rev, r.rev), move || ctx.request_repaint());
+    }
+
+    /// Bild für Bild: Ergebnis abholen, nach Änderungen neu rechnen, bei geschlossenem
+    /// Dokument (oder leerem rechten Bereich) beenden.
+    fn compare_tick(&mut self) {
+        let Some(c) = &self.compare else { return };
+        let (Some(l), Some(r)) = (self.docs.get(&c.left), self.docs.get(&c.right)) else {
+            self.end_compare();
+            return;
+        };
+        if self.panes[1].tabs.is_empty() {
+            self.end_compare();
+            return;
+        }
+        let cur = (l.rev, r.rev);
+        let pause = crate::diff::EDIT_PAUSE;
+        let waited = l.last_edit.elapsed().min(r.last_edit.elapsed());
+        let c = self.compare.as_mut().expect("eben geprüft");
+        c.poll(cur);
+        if c.revs != cur && c.job_revs() != Some(cur) {
+            if waited >= pause {
+                self.start_compare_job();
+            } else {
+                self.ctx.request_repaint_after(pause - waited);
+            }
+        }
+    }
+
+    /// Zeigen beide Bereiche gerade die verglichenen Dokumente?
+    pub fn compare_shown(&self) -> Option<&crate::diff::Compare> {
+        let c = self.compare.as_ref()?;
+        let doc = |pane: usize| {
+            let p = &self.panes[pane];
+            p.tabs.get(p.active).map(|v| v.doc)
+        };
+        (doc(0) == Some(c.left) && doc(1) == Some(c.right)).then_some(c)
+    }
+
+    /// Zeile der Schreibmarke und Seite (true = links) des aktiven Bereichs.
+    fn diff_caret(&self) -> (usize, bool) {
+        (self.cur_doc().text.char_to_line(self.cur_view().sels.main().head), self.active_pane == 0)
+    }
+
+    fn diff_jump(&mut self, forward: bool) {
+        let Some(c) = &self.compare else { return };
+        let (left, right) = (c.left, c.right);
+        // Zeigt ein Bereich gerade etwas anderes, kommen die verglichenen Tabs nach vorn.
+        for (pane, doc) in [(0, left), (1, right)] {
+            let Some(i) = self.panes[pane].tabs.iter().position(|v| v.doc == doc) else { return };
+            self.panes[pane].active = i;
+        }
+        let (line, from_left) = self.diff_caret();
+        let c = self.compare.as_mut().expect("eben geprüft");
+        let ch = crate::diff::changes(&c.hunks);
+        let m = ch.len();
+        if m == 0 {
+            return;
+        }
+        let start = |k: usize| if from_left { c.hunks[k].left.start } else { c.hunks[k].right.start };
+        let target = match (c.current, forward) {
+            (Some(i), true) => (i + 1) % m,
+            (Some(i), false) => (i + m - 1) % m,
+            (None, true) => ch.iter().position(|&k| start(k) > line).unwrap_or(0),
+            (None, false) => ch.iter().rposition(|&k| start(k) < line).unwrap_or(m - 1),
+        };
+        c.current = Some(target);
+        let h = c.hunks[ch[target]].clone();
+        for (pane, start) in [(0, h.left.start), (1, h.right.start)] {
+            let p = &mut self.panes[pane];
+            let v = &mut p.tabs[p.active];
+            let Some(d) = self.docs.get(&v.doc) else { continue };
+            let pos = d.line_start(start.min(d.lines().saturating_sub(1)));
+            v.sels = SelSet::single(pos);
+            v.want_reveal = true;
+        }
+    }
+
+    /// „Unterschied n von m“ bzw. „Keine Unterschiede“; `None` ohne Vergleich oder solange
+    /// der erste Auftrag läuft.
+    pub fn diff_status(&self) -> Option<String> {
+        let c = self.compare.as_ref().filter(|c| c.ready())?;
+        let ch = crate::diff::changes(&c.hunks);
+        let m = ch.len();
+        if m == 0 {
+            return Some(crate::t!("diff.none"));
+        }
+        let n = match c.current {
+            Some(i) => i + 1,
+            None => {
+                let (line, from_left) = self.diff_caret();
+                let end = |k: usize| if from_left { c.hunks[k].left.end } else { c.hunks[k].right.end };
+                ch.iter().position(|&k| end(k) > line).map_or(m, |i| i + 1)
+            }
+        };
+        Some(crate::t!("diff.status", n = n, m = m))
+    }
+
     // ---------- Aktionen ----------
 
     pub fn run_pending(&mut self, ctx: &Context) {
@@ -1774,12 +1933,19 @@ Leim;3;
                 if self.md_preview.is_some() {
                     self.md_preview = None;
                 } else if crate::ui_preview::pane0_is_markdown(self) {
+                    // Vorschau und Vergleich brauchen beide die rechte Hälfte.
+                    self.end_compare();
                     self.md_preview = Some(Default::default());
                     self.active_pane = 0;
                 }
                 self.focus_editor();
             }
             Action::Table(c) => self.table_cmd(c),
+            Action::CompareDialog => self.dialog = Some(Dialog::ComparePick { selected: 0 }),
+            Action::CompareWith(id) => self.compare_with(id),
+            Action::CompareEnd => self.end_compare(),
+            Action::DiffNext => self.diff_jump(true),
+            Action::DiffPrev => self.diff_jump(false),
             Action::CsvDialect(dl) => {
                 let d = self.cur_doc_mut();
                 if let Some(c) = d.csv.as_mut() {
@@ -2034,6 +2200,7 @@ Leim;3;
         self.poll_update();
         self.poll_print();
         self.run_pending(ctx);
+        self.compare_tick();
         let focused_now = ctx.input(|i| i.viewport().focused).unwrap_or(true);
         self.autosave_tick(Instant::now(), self.window_focused && !focused_now);
         self.window_focused = focused_now;

@@ -6,6 +6,7 @@ mod app;
 mod codec;
 mod commands;
 mod csv;
+mod diff;
 mod doc;
 mod editor;
 mod fileio;
