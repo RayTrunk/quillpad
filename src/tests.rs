@@ -2521,3 +2521,97 @@ fn table_context_menu_clipboard_entries() {
     assert!(!s.clip_enabled(ClipCmd::Cut) && !s.clip_enabled(ClipCmd::Paste) && !s.clip_enabled(ClipCmd::Delete));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn table_copy_with_column_names() {
+    let mut r = Rig::new();
+    let dir = open_csv(&mut r, "tblcopyhead", "t.csv", "name,wert\nx,1\ny,2\n");
+    r.key(Key::ArrowDown, Modifiers::SHIFT);
+    r.key(Key::ArrowRight, Modifiers::SHIFT);
+    r.act(Action::Table(TableCmd::CopyWithHeader));
+    assert_eq!(r.copied.as_deref(), Some("name\twert\nx\t1\ny\t2"));
+    // Strg+Umschalt+C kommt als „Kopieren“ mit Umschalt an.
+    r.key(Key::Escape, Modifiers::NONE);
+    r.frame_mods(vec![Event::Copy], Modifiers::CTRL | Modifiers::SHIFT);
+    r.frames(1);
+    assert_eq!(r.copied.as_deref(), Some("wert\n2"), "nur die aktive Zelle, mit ihrem Spaltennamen");
+    r.frame_mods(vec![Event::Copy], Modifiers::CTRL);
+    r.frames(1);
+    assert_eq!(r.copied.as_deref(), Some("2"), "Strg+C bleibt ohne Spaltennamen");
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    // Ohne Kopfzeile: Spaltenbuchstaben wie in Tabellenprogrammen.
+    let dir = open_csv(&mut r, "tblcopyhead2", "t.csv", "1;2\n3;4\n");
+    let d = r.app.cur_doc_mut();
+    if let Some(c) = d.csv.as_mut() {
+        c.dialect.header = false;
+    }
+    r.frames(2);
+    r.act(Action::Cmd(Cmd::SelectAll));
+    r.act(Action::Table(TableCmd::CopyWithHeader));
+    assert_eq!(r.copied.as_deref(), Some("A\tB\n1\t2\n3\t4"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn table_fill_down() {
+    let mut r = Rig::new();
+    let dir = open_csv(&mut r, "tblfill", "t.csv", "a,b\n1,x\n2,y\n3,z\n");
+    // Mehrere Zeilen: die oberste wird nach unten übernommen, als ein Rückgängig-Schritt.
+    r.key(Key::ArrowDown, Modifiers::SHIFT);
+    r.key(Key::ArrowDown, Modifiers::SHIFT);
+    r.key(Key::D, Modifiers::CTRL);
+    assert_eq!(r.text(), "a,b\n1,x\n1,y\n1,z\n");
+    assert_eq!(r.app.cur_doc().undo.len(), 1);
+    assert_eq!(table_cell(&mut r), (3, 0), "Auswahl bleibt");
+    r.act(Action::Cmd(Cmd::Undo));
+    assert_eq!(r.text(), "a,b\n1,x\n2,y\n3,z\n");
+    // Eine Zeile: der Wert kommt aus der Zeile darüber.
+    r.key(Key::Escape, Modifiers::NONE);
+    r.key(Key::ArrowRight, Modifiers::NONE);
+    r.act(Action::Table(TableCmd::FillDown));
+    let t = r.text();
+    assert!(t.ends_with("3,y\n"), "{t:?}");
+    // Erste Datenzeile: nichts darüber, nichts passiert (die Kopfzeile zählt nicht).
+    r.key(Key::ArrowUp, Modifiers::CTRL);
+    let before = r.text();
+    r.key(Key::D, Modifiers::CTRL);
+    assert_eq!(r.text(), before);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn table_selection_stats() {
+    let mut r = Rig::new();
+    let dir = open_csv(&mut r, "tblstats", "t.csv", "n;v\na;1,5\nb;2\nc;\nd;x\n");
+    assert_eq!(csv_info(&mut r).stats, None, "eine Zelle: keine Auswertung");
+    r.key(Key::ArrowRight, Modifiers::NONE);
+    r.key(Key::ArrowDown, Modifiers::CTRL | Modifiers::SHIFT);
+    let s = csv_info(&mut r).stats.expect("Spalte ausgewählt");
+    assert_eq!((s.count, s.numbers), (3, 2), "leere Zellen zählen nicht, Text zählt nur mit");
+    assert_eq!(s.sum, 3.5);
+    assert_eq!(s.mean(), Some(1.75));
+    assert_eq!(crate::ui_chrome::stats_text(&s), "Anzahl: 3 · Summe: 3,5 · Mittelwert: 1,75");
+    r.act(Action::Cmd(Cmd::SelectAll));
+    let s = csv_info(&mut r).stats.unwrap();
+    assert_eq!((s.count, s.numbers), (7, 2));
+    // Ändert sich der Text, gilt die neue Auswertung.
+    r.act(Action::Cmd(Cmd::Paste("10".into())));
+    let s = csv_info(&mut r).stats.unwrap();
+    assert_eq!((s.count, s.numbers, s.sum), (8, 8, 80.0));
+    assert_eq!(crate::ui_chrome::stats_text(&s), "Anzahl: 8 · Summe: 80 · Mittelwert: 10");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn status_numbers_are_localized() {
+    use crate::ui_chrome::fmt_num;
+    crate::i18n::set_lang(crate::i18n::Lang::De);
+    assert_eq!(fmt_num(1234567.0), "1.234.567");
+    assert_eq!(fmt_num(-1234.0), "-1.234");
+    assert_eq!(fmt_num(0.1 + 0.2), "0,3");
+    assert_eq!(fmt_num(2.0 / 3.0), "0,666667");
+    assert_eq!(fmt_num(-0.0000001), "0");
+    assert_eq!(crate::ui_chrome::fmt_dec(15.25 / 3.0, 4), "5,0833");
+    assert_eq!(crate::ui_chrome::fmt_dec(2.99999, 4), "3");
+}

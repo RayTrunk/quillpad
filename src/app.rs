@@ -352,6 +352,26 @@ impl App {
                     self.open_sample_table();
                     self.cur_view_mut().table = None;
                 }
+                // Spalte mit Zahlen ausgewählt: Anzahl, Summe und Mittelwert in der Statusleiste.
+                "tablestats" => {
+                    let text = "Artikel;Menge;Preis
+Schrauben;120;4,90
+Dübel;80;3,25
+Winkel;12;7,10
+Leim;3;
+";
+                    self.drop_blank_tab(0);
+                    let id = self.alloc_doc("preise.csv".into(), text, Enc::Utf8, Eol::Lf);
+                    let d = self.docs.get_mut(&id).expect("eben angelegt");
+                    d.csv = Some(crate::csv::DocCsv::new(crate::csv::detect(text, Some("csv"))));
+                    let rev = d.rev;
+                    self.add_view(0, id);
+                    let v = self.cur_view_mut();
+                    let mut t = crate::ui_table::TableState::new(rev);
+                    t.anchor = Some((1, 2));
+                    v.table = Some(Box::new(t));
+                    v.sels = SelSet::single(text.find("7,10").map_or(0, |b| text[..b].chars().count()));
+                }
                 "tableedit" => {
                     self.open_sample_table();
                     if let Some(t) = self.cur_view_mut().table.as_mut() {
@@ -447,6 +467,9 @@ impl App {
         let v = &mut p.tabs[i];
         let Some(d) = self.docs.get_mut(&v.doc) else { return };
         let out = crate::ui_table::run_cmd(d, v, c);
+        if let Some(clip) = out.clipboard {
+            self.ctx.copy_text(clip);
+        }
         if let Some(s) = out.status {
             self.table_status = Some((s, Instant::now()));
         }

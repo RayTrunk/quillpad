@@ -10,6 +10,8 @@ use egui::{Button, Ui};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableCmd {
+    CopyWithHeader,
+    FillDown,
     RowAbove,
     RowBelow,
     DeleteRows,
@@ -28,6 +30,8 @@ pub enum TableCmd {
 impl TableCmd {
     pub fn label(self) -> String {
         match self {
+            TableCmd::CopyWithHeader => crate::t!("table.copy_with_header"),
+            TableCmd::FillDown => crate::t!("table.fill_down"),
             TableCmd::RowAbove => crate::t!("table.row_above"),
             TableCmd::RowBelow => crate::t!("table.row_below"),
             TableCmd::DeleteRows => crate::t!("table.delete_rows"),
@@ -47,6 +51,8 @@ impl TableCmd {
     /// Kürzel wie in der Kürzeltabelle (englische Schreibweise).
     pub fn keys(self) -> &'static str {
         match self {
+            TableCmd::CopyWithHeader => "Ctrl+Shift+C",
+            TableCmd::FillDown => "Ctrl+D",
             TableCmd::RowBelow => "Ctrl+Enter",
             TableCmd::DeleteRows => "Ctrl+Shift+Del",
             TableCmd::ShowFilter => "Ctrl+Shift+L",
@@ -108,6 +114,8 @@ impl CmdState {
     pub fn enabled(&self, c: TableCmd) -> bool {
         use TableCmd as T;
         match c {
+            T::CopyWithHeader => self.has_rows,
+            T::FillDown => self.edit && self.has_rows,
             T::RowAbove | T::RowBelow | T::ColLeft | T::ColRight => self.edit,
             T::DeleteRows => self.edit && self.has_rows,
             // Bei Sortierung oder Filter hätte „oben“ keine feste Bedeutung im Text.
@@ -151,7 +159,8 @@ pub fn clip_items(ui: &mut Ui, s: &CmdState) -> Option<ClipCmd> {
 /// Einträge für Menü „Tabelle“ und Kontextmenü; gibt den gewählten Befehl zurück.
 pub fn menu_items(ui: &mut Ui, s: &CmdState) -> Option<TableCmd> {
     use TableCmd as T;
-    let groups: [&[TableCmd]; 3] = [
+    let groups: [&[TableCmd]; 4] = [
+        &[T::CopyWithHeader, T::FillDown],
         &[T::RowAbove, T::RowBelow, T::DeleteRows, T::RowUp, T::RowDown],
         &[T::ColLeft, T::ColRight, T::DeleteCol, T::ColMoveLeft, T::ColMoveRight],
         &[T::ShowFilter, T::ApplyOrder, T::ClearSort],
@@ -254,6 +263,8 @@ impl Ctx<'_> {
         // Zeichen aus dem Zwischenspeicher, passend zu `p`: kein Kopieren des ganzen Texts.
         let (_, chars) = parsed(self.doc);
         match c {
+            T::CopyWithHeader => self.copy_with_header(p, &chars),
+            T::FillDown => self.fill_down(p),
             T::RowAbove | T::RowBelow => {
                 // Im Text direkt vor bzw. nach dem Datensatz der aktiven Zelle, in der Ansicht
                 // an derselben Stelle; nie oberhalb der Kopfzeile.

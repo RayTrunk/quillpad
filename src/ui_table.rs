@@ -64,7 +64,31 @@ pub struct TableState {
     /// Filterleiste offen; `filter_focus`: Eingabefeld bekommt den Fokus.
     pub filter_open: bool,
     filter_focus: bool,
+    /// Letzte Auswertung der Auswahl für die Statusleiste; die Statusleiste fragt jedes Bild.
+    stats_cache: std::cell::RefCell<Option<(StatsKey, Option<SelStats>)>>,
 }
+
+/// Wovon die Auswertung abhängt: Text, Auswahl und Ansicht (Sortierung, Filter).
+type StatsKey = (u64, (usize, usize, usize, usize), Option<(usize, csv::SortDir)>, String, Option<usize>, usize);
+
+/// Auswertung der ausgewählten Zellen für die Statusleiste.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SelStats {
+    /// Nicht leere Zellen.
+    pub count: usize,
+    /// Davon Zahlen (`,` oder `.` als Dezimalzeichen).
+    pub numbers: usize,
+    pub sum: f64,
+}
+
+impl SelStats {
+    pub fn mean(&self) -> Option<f64> {
+        (self.numbers > 0).then(|| self.sum / self.numbers as f64)
+    }
+}
+
+/// Größere Auswahlen werden nicht ausgewertet: Die Statusleiste soll nicht bremsen.
+const STATS_MAX_CELLS: usize = 1_000_000;
 
 impl TableState {
     pub fn new(rev: u64) -> TableState {
@@ -89,6 +113,7 @@ impl TableState {
             head_rect: Rect::NOTHING,
             filter_open: false,
             filter_focus: false,
+            stats_cache: std::cell::RefCell::new(None),
         }
     }
 }
@@ -143,6 +168,8 @@ pub struct CsvStatus {
     pub name: Option<String>,
     /// Textzeile (ab 1), in der ein nie geschlossenes Anführungszeichen beginnt.
     pub unclosed: Option<usize>,
+    /// Auswertung, wenn mehr als eine Zelle ausgewählt ist.
+    pub stats: Option<SelStats>,
 }
 
 /// Statusangaben für die Tabellenansicht; `None` ohne CSV-Dialekt.
@@ -159,7 +186,59 @@ pub fn status_info(doc: &mut Document, v: &View) -> Option<CsvStatus> {
         .and_then(|r| p.records.get(r))
         .map(|r| doc.text.char_to_line(r.start.min(doc.len())) + 1);
     let row = (rec >= skip).then(|| (rec + 1 - skip).min(rows.max(1)));
-    Some(CsvStatus { row, rows, col, name, unclosed })
+    let stats = v.table.as_ref().and_then(|st| sel_stats(&p, &chars, v, st, rev));
+    Some(CsvStatus { row, rows, col, name, unclosed, stats })
+}
+
+/// Auswertung der Auswahl, zwischengespeichert bis sich Text, Auswahl oder Ansicht ändern.
+fn sel_stats(p: &Parsed, chars: &[char], v: &View, st: &TableState, rev: u64) -> Option<SelStats> {
+    let sel = sel_range(p, v, st, rev);
+    let rows = &st.rows;
+    let key: StatsKey = (rev, sel, rows.sort, rows.filter.clone(), rows.filter_col, rows.rows.len());
+    if let Some((k, s)) = st.stats_cache.borrow().as_ref() {
+        if *k == key {
+            return *s;
+        }
+    }
+    let s = compute_stats(p, chars, &rows.rows, sel);
+    *st.stats_cache.borrow_mut() = Some((key, s));
+    s
+}
+
+/// Zählt, summiert und mittelt die Zellen im Bereich (Ansichtszeilen, Spalten).
+fn compute_stats(p: &Parsed, chars: &[char], rows: &[usize], (r0, r1, c0, c1): (usize, usize, usize, usize)) -> Option<SelStats> {
+    let nrows = rows.len().min(r1 + 1).saturating_sub(r0);
+    let cells = nrows * (c1 - c0 + 1);
+    if !(2..=STATS_MAX_CELLS).contains(&cells) {
+        return None;
+    }
+    let mut s = SelStats { count: 0, numbers: 0, sum: 0.0 };
+    for &rec in &rows[r0..r0 + nrows] {
+        let Some(r) = p.records.get(rec) else { continue };
+        for f in r.fields.iter().take(c1 + 1).skip(c0) {
+            let val = field_value(chars, f);
+            if val.trim().is_empty() {
+                continue;
+            }
+            s.count += 1;
+            if let Some(x) = csv::parse_num(&val).filter(|x| x.is_finite()) {
+                s.numbers += 1;
+                s.sum += x;
+            }
+        }
+    }
+    Some(s)
+}
+
+/// Ausgewählte Zellen: Bereich der Ansichtszeilen und Spalten (aktive Zelle bis Anker).
+fn sel_range(p: &Parsed, v: &View, st: &TableState, rev: u64) -> (usize, usize, usize, usize) {
+    let (rec, col) = locate(p, v, st.virt, rev);
+    let view_row = |r: usize| st.rows.rows.iter().position(|&x| x == r);
+    let vr = view_row(rec).unwrap_or(0);
+    match st.anchor.and_then(|(ar, ac)| view_row(ar).map(|avr| (avr, ac))) {
+        Some((avr, ac)) => (vr.min(avr), vr.max(avr), col.min(ac), col.max(ac)),
+        None => (vr, vr, col, col),
+    }
 }
 
 /// Spalte an `pos` in der Textansicht und ihr Name aus der Kopfzeile. Die Spalte kommt aus
@@ -538,12 +617,7 @@ impl Ctx<'_> {
 
     /// Ausgewählte Zellen: Bereich der Ansichtszeilen und Spalten.
     fn selection(&self, p: &Parsed) -> (usize, usize, usize, usize) {
-        let (rec, col) = self.active(p);
-        let vr = self.view_row(rec).unwrap_or(0);
-        match self.st.anchor.and_then(|(ar, ac)| self.view_row(ar).map(|avr| (avr, ac))) {
-            Some((avr, ac)) => (vr.min(avr), vr.max(avr), col.min(ac), col.max(ac)),
-            None => (vr, vr, col, col),
-        }
+        sel_range(p, self.v, self.st, self.doc.rev)
     }
 
     fn selected_values(&self, p: &Parsed, chars: &[char]) -> Vec<Vec<String>> {
@@ -643,6 +717,55 @@ impl Ctx<'_> {
     /// Ausgewählte Zellen als Text für die Zwischenablage.
     fn copy(&mut self, p: &Parsed, chars: &[char]) {
         self.out.clipboard = Some(csv::to_tsv(&self.selected_values(p, chars)));
+    }
+
+    /// Wie Kopieren, mit den Spaltennamen als erster Zeile (ohne Kopfzeile: A, B, C …).
+    fn copy_with_header(&mut self, p: &Parsed, chars: &[char]) {
+        let (_, _, c0, c1) = self.selection(p);
+        let head: Vec<String> = (c0..=c1).map(|c| col_label(p, chars, self.d, c)).collect();
+        let mut values = vec![head];
+        values.extend(self.selected_values(p, chars));
+        self.out.clipboard = Some(csv::to_tsv(&values));
+    }
+
+    /// Nach unten ausfüllen: Die oberste Zeile der Auswahl wird in die übrigen Zeilen
+    /// übernommen; bei nur einer Zeile kommt der Wert aus der Zeile darüber. Wirkt auf die
+    /// angezeigten Zeilen, ausgeblendete bleiben unberührt.
+    fn fill_down(&mut self, p: &Parsed) {
+        let n = self.st.rows.rows.len();
+        if n == 0 {
+            return;
+        }
+        let (r0, r1, c0, c1) = self.selection(p);
+        let r1 = r1.min(n - 1);
+        let (src, targets) = if r0 == r1 {
+            match r0.checked_sub(1) {
+                Some(s) => (s, r0..=r1),
+                None => return,
+            }
+        } else {
+            (r0, r0 + 1..=r1)
+        };
+        let (_, chars) = parsed(self.doc);
+        let src_rec = self.st.rows.rows[src];
+        let values: Vec<String> = (c0..=c1)
+            .map(|c| p.records.get(src_rec).and_then(|r| r.fields.get(c)).map(|f| field_value(&chars, f)).unwrap_or_default())
+            .collect();
+        let cells: Vec<(usize, usize, String)> = targets
+            .map(|vr| self.st.rows.rows[vr])
+            .flat_map(|rec| values.iter().enumerate().map(move |(i, val)| (rec, c0 + i, val.clone())))
+            .collect();
+        let fq = file_quotes(self.doc);
+        let (changes, _) = csv::set_cells(&chars, p, self.d, fq, &cells);
+        let (arec, acol) = self.active(p);
+        let at = cell_pos(p, arec, acol);
+        let anchor = self.st.anchor;
+        if self.apply(changes, at, at, false) {
+            let (p, _) = parsed(self.doc);
+            let rev = self.doc.rev;
+            set_active(self.v, self.st, &p, rev, arec, acol);
+            self.st.anchor = anchor;
+        }
     }
 
     /// Alle sichtbaren Zellen auswählen.

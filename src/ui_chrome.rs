@@ -303,6 +303,9 @@ pub fn shortcuts() -> Vec<Shortcut> {
         sct!("Ctrl+Enter", "table.row_below", false, Enter, RowBelow),
         sct!("Ctrl+Shift+Del", "table.delete_rows", true, Delete, DeleteRows),
         sct!("Ctrl+Shift+L", "table.show_filter", true, L, ShowFilter),
+        sct!("Ctrl+D", "table.fill_down", false, D, FillDown),
+        // Kommt als „Kopieren“ an und wird in der Tabelle behandelt; hier nur für die Kürzelliste.
+        sct!("Ctrl+Shift+C", "table.copy_with_header", true, C, CopyWithHeader),
     ]
 }
 
@@ -1442,42 +1445,12 @@ impl App {
                 ui.add_space(6.0);
             }
         };
-        let r = ui.label(txt(&pos)).rect;
-        frame(ui, r);
         let pending = &mut self.pending;
-        if let Some(s) = &csv {
-            if let Some(cf) = &col_field {
-                dot(ui);
-                let r = ui.label(txt(cf)).rect;
-                frame(ui, r);
-            }
-            dot(ui);
-            let dl = s.dialect;
-            let r = ui
-                .menu_button(txt(&delim_name(dl.delim)), |ui| {
-                    ui.set_min_width(170.0);
-                    for c in crate::csv::DELIMS {
-                        check(ui, pending, &delim_name(c), c == dl.delim, "", Action::CsvDialect(crate::csv::Dialect { delim: c, ..dl }));
-                    }
-                })
-                .response
-                .on_hover_text(crate::t!("table.delim_tip"))
-                .rect;
-            frame(ui, r);
-            dot(ui);
-            let label = if dl.header { crate::t!("table.header_on") } else { crate::t!("table.header_off") };
-            let resp = ui.button(txt(&label)).on_hover_text(crate::t!("table.header_tip"));
-            if resp.clicked() {
-                pending.push(Action::CsvDialect(crate::csv::Dialect { header: !dl.header, ..dl }));
-            }
-            frame(ui, resp.rect);
-        }
-        if let Some(h) = &hint {
-            dot(ui);
-            let r = ui.label(txt(h)).rect;
-            frame(ui, r);
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // Rechte Seite zuerst: Sie behält immer ihren Platz, die linke bekommt den Rest und wird
+        // dort abgeschnitten, statt unter die rechten Felder zu laufen.
+        let right_w = {
+            let mut rc = ui.new_child(UiBuilder::new().max_rect(ui.max_rect()).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            let ui = &mut rc;
             // Reine Textfelder bekommen denselben Innenabstand wie die Knöpfe daneben.
             ui.add_space(4.0);
             let ins = crate::i18n::keys("Ins");
@@ -1520,7 +1493,52 @@ impl App {
                 .on_hover_text(crate::t!("status.lang_tip"))
                 .rect;
             frame(ui, r);
-        });
+            rc.min_rect().width()
+        };
+        let full = ui.max_rect();
+        let left_rect = Rect::from_min_max(full.min, pos2((full.right() - right_w - 16.0).max(full.left()), full.bottom()));
+        let mut lc = ui.new_child(UiBuilder::new().max_rect(left_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        lc.set_clip_rect(left_rect.intersect(ui.clip_rect()).expand2(vec2(0.0, 4.0)));
+        let ui = &mut lc;
+        let r = ui.label(txt(&pos)).rect;
+        frame(ui, r);
+        if let Some(s) = &csv {
+            if let Some(cf) = &col_field {
+                dot(ui);
+                let r = ui.label(txt(cf)).rect;
+                frame(ui, r);
+            }
+            dot(ui);
+            let dl = s.dialect;
+            let r = ui
+                .menu_button(txt(&delim_name(dl.delim)), |ui| {
+                    ui.set_min_width(170.0);
+                    for c in crate::csv::DELIMS {
+                        check(ui, pending, &delim_name(c), c == dl.delim, "", Action::CsvDialect(crate::csv::Dialect { delim: c, ..dl }));
+                    }
+                })
+                .response
+                .on_hover_text(crate::t!("table.delim_tip"))
+                .rect;
+            frame(ui, r);
+            dot(ui);
+            let label = if dl.header { crate::t!("table.header_on") } else { crate::t!("table.header_off") };
+            let resp = ui.button(txt(&label)).on_hover_text(crate::t!("table.header_tip"));
+            if resp.clicked() {
+                pending.push(Action::CsvDialect(crate::csv::Dialect { header: !dl.header, ..dl }));
+            }
+            frame(ui, resp.rect);
+        }
+        if let Some(h) = &hint {
+            dot(ui);
+            let r = ui.add(egui::Label::new(txt(h)).truncate()).rect;
+            frame(ui, r);
+        }
+        if let Some(st) = csv.as_ref().and_then(|s| s.stats.as_ref()) {
+            dot(ui);
+            let r = ui.add(egui::Label::new(txt(&stats_text(st))).truncate()).rect;
+            frame(ui, r);
+        }
     }
 }
 
@@ -1533,6 +1551,8 @@ struct CsvBar {
     col: Option<(usize, Option<String>)>,
     /// Textzeile eines nicht geschlossenen Anführungszeichens (nur Tabelle).
     unclosed: Option<usize>,
+    /// Anzahl, Summe, Mittelwert der ausgewählten Zellen (nur Tabelle, ab zwei Zellen).
+    stats: Option<crate::ui_table::SelStats>,
 }
 
 impl App {
@@ -1543,12 +1563,47 @@ impl App {
         let dialect = d.csv.as_ref()?.dialect;
         if v.table.is_some() {
             let s = crate::ui_table::status_info(d, v)?;
-            Some(CsvBar { dialect, row: Some((s.row, s.rows)), col: Some((s.col, s.name)), unclosed: s.unclosed })
+            Some(CsvBar { dialect, row: Some((s.row, s.rows)), col: Some((s.col, s.name)), unclosed: s.unclosed, stats: s.stats })
         } else {
             let col = crate::ui_table::text_column(d, v.sels.main().head);
-            Some(CsvBar { dialect, row: None, col, unclosed: None })
+            Some(CsvBar { dialect, row: None, col, unclosed: None, stats: None })
         }
     }
+}
+
+/// „Anzahl: 4 · Summe: 10 · Mittelwert: 2,5“; Summe und Mittelwert nur, wenn Zahlen dabei sind.
+pub(crate) fn stats_text(s: &crate::ui_table::SelStats) -> String {
+    let mut t = crate::t!("table.stats_count", n = group(s.count));
+    if let Some(mean) = s.mean() {
+        t.push_str(" · ");
+        t.push_str(&crate::t!("table.stats_sum", v = fmt_num(s.sum)));
+        t.push_str(" · ");
+        t.push_str(&crate::t!("table.stats_mean", v = fmt_dec(mean, 4)));
+    }
+    t
+}
+
+/// Zahl für die Statusleiste: ganze Zahlen mit Tausendertrennzeichen, sonst höchstens sechs
+/// Nachkommastellen ohne Nullen am Ende, mit dem Dezimalzeichen der Sprache.
+pub(crate) fn fmt_num(x: f64) -> String {
+    fmt_dec(x, 6)
+}
+
+/// Wie `fmt_num`, mit höchstens `dec` Nachkommastellen.
+pub(crate) fn fmt_dec(x: f64, dec: usize) -> String {
+    let x = if x.abs() < 1e15 { (x * 10f64.powi(dec as i32)).round() / 10f64.powi(dec as i32) } else { x };
+    if x.fract() == 0.0 && x.abs() < 1e15 {
+        let g = group(x.abs() as usize);
+        return if x < 0.0 && x != 0.0 { format!("-{g}") } else { g };
+    }
+    let mut s = format!("{x:.dec$}");
+    if s.contains('.') {
+        s = s.trim_end_matches('0').trim_end_matches('.').to_string();
+    }
+    if s == "-0" {
+        s = "0".into();
+    }
+    s.replace('.', &crate::t!("status.decimal_sep"))
 }
 
 /// Anzeigename eines Trennzeichens.

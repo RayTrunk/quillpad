@@ -148,7 +148,7 @@ pub(super) fn keys(
                 egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true },
             )
         });
-        let events = ctx.input_mut(|i| std::mem::take(&mut i.events));
+        let (events, shift) = ctx.input_mut(|i| (std::mem::take(&mut i.events), i.modifiers.shift));
         let mut rest = Vec::new();
         for ev in events {
             if cx.st.editing.is_some() {
@@ -156,7 +156,7 @@ pub(super) fn keys(
                 rest.push(ev);
                 continue;
             }
-            let used = table_key(cx, p, chars, &ev, page_rows);
+            let used = table_key(cx, p, chars, &ev, page_rows, shift);
             if !used {
                 rest.push(ev);
             }
@@ -218,6 +218,7 @@ fn table_key(
     chars: &mut Arc<Vec<char>>,
     ev: &Event,
     page_rows: usize,
+    shift: bool,
 ) -> bool {
     let reparse = |cx: &mut Ctx, p: &mut Arc<Parsed>, chars: &mut Arc<Vec<char>>| {
         (*p, *chars) = parsed(cx.doc);
@@ -225,6 +226,11 @@ fn table_key(
     match ev {
         Event::Text(t) if !t.is_empty() && t.chars().all(|c| !c.is_control()) => {
             cx.start_edit(p, chars, Some(t.clone()));
+            true
+        }
+        // Strg+Umschalt+C kommt wie Strg+C als „Kopieren“ an; Umschalt nimmt die Spaltennamen mit.
+        Event::Copy if shift => {
+            cx.copy_with_header(p, chars);
             true
         }
         Event::Copy => {
