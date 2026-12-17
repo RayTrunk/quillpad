@@ -1524,7 +1524,7 @@ Leim;3;
         let Some(c) = self.compare.as_mut() else { return };
         let (Some(l), Some(r)) = (self.docs.get(&c.left), self.docs.get(&c.right)) else { return };
         let ctx = self.ctx.clone();
-        c.start(l.full_text(), r.full_text(), (l.rev, r.rev), move || ctx.request_repaint());
+        c.start(l.text.clone(), r.text.clone(), (l.rev, r.rev), move || ctx.request_repaint());
     }
 
     /// Bild für Bild: Ergebnis abholen, nach Änderungen neu rechnen, bei geschlossenem
@@ -1544,7 +1544,7 @@ Leim;3;
         let waited = l.last_edit.elapsed().min(r.last_edit.elapsed());
         let c = self.compare.as_mut().expect("eben geprüft");
         c.poll(cur);
-        if c.revs != cur && c.job_revs() != Some(cur) {
+        if c.needs_job(cur) {
             if waited >= pause {
                 self.start_compare_job();
             } else {

@@ -4,6 +4,7 @@
 //! gültiges Ergebnis.
 
 use crate::doc::DocId;
+use ropey::Rope;
 use similar::{Algorithm, DiffOp};
 use std::ops::Range;
 use std::cell::RefCell;
@@ -138,7 +139,7 @@ pub struct Compare {
     pub current: Option<usize>,
     /// `sync_v` vor dem Vergleich; wird am Ende wiederhergestellt.
     pub sync_before: bool,
-    job: Option<(Receiver<JobResult>, (u64, u64))>,
+    job: Option<Receiver<JobResult>>,
     /// Wortunterschiede je Zeilenpaar (links, rechts), gültig für die Fassungen im ersten Feld.
     words: RefCell<((u64, u64), WordCache)>,
     /// Im Test: wie oft Wortunterschiede wirklich berechnet wurden.
@@ -195,21 +196,25 @@ impl Compare {
         self.job.is_some()
     }
 
-    /// Fassungen des laufenden Auftrags.
-    pub fn job_revs(&self) -> Option<(u64, u64)> {
-        self.job.as_ref().map(|j| j.1)
+    /// Muss für die Fassungen `cur` neu gerechnet werden? Solange ein Auftrag läuft, nie: es
+    /// läuft höchstens einer, sein Ergebnis wird abgeholt (zu alte verworfen) und erst danach
+    /// startet der nächste.
+    pub fn needs_job(&self, cur: (u64, u64)) -> bool {
+        self.job.is_none() && self.revs != cur
     }
 
-    /// Neuen Auftrag mit Kopien beider Texte starten; ein laufender wird nicht mehr abgeholt.
-    pub fn start(&mut self, left: String, right: String, revs: (u64, u64), done: impl FnOnce() + Send + 'static) {
+    /// Neuen Auftrag starten. Die Ropes kosten beim Klonen nichts; in `String` umgewandelt wird
+    /// erst im Hintergrund, nicht im Bild.
+    pub fn start(&mut self, left: Rope, right: Rope, revs: (u64, u64), done: impl FnOnce() + Send + 'static) {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            let (left, right) = (left.to_string(), right.to_string());
             let h = diff_lines(&left, &right, Instant::now() + DEADLINE);
             if tx.send((revs.0, revs.1, h)).is_ok() {
                 done();
             }
         });
-        self.job = Some((rx, revs));
+        self.job = Some(rx);
     }
 
     /// Beide Texte sofort vergleichen (Bildschirmfotos), ohne Hintergrundauftrag.
@@ -224,7 +229,7 @@ impl Compare {
     /// Ergebnis abholen. Übernommen wird es nur, wenn es zu den aktuellen Fassungen `cur`
     /// gehört; sonst bleiben die alten Abschnitte stehen. true = neue Abschnitte.
     pub fn poll(&mut self, cur: (u64, u64)) -> bool {
-        let Some((rx, _)) = &self.job else { return false };
+        let Some(rx) = &self.job else { return false };
         match rx.try_recv() {
             Ok((a, b, h)) => {
                 self.job = None;
@@ -249,6 +254,8 @@ impl Compare {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use ropey::Rope;
 
     fn far() -> std::time::Instant {
         std::time::Instant::now() + std::time::Duration::from_secs(5)
@@ -317,17 +324,41 @@ mod tests {
     #[test]
     fn stale_results_are_dropped() {
         let mut c = Compare::new(1, 2, false);
-        c.start("a".into(), "b".into(), (1, 1), || {});
+        c.start(Rope::from_str("a"), Rope::from_str("b"), (1, 1), || {});
         let t = Instant::now();
         while c.busy() && t.elapsed() < Duration::from_secs(5) {
             assert!(!c.poll((2, 1)));
         }
         assert!(!c.ready(), "Ergebnis zu alter Fassung verworfen");
-        c.start("a".into(), "b".into(), (2, 1), || {});
+        c.start(Rope::from_str("a"), Rope::from_str("b"), (2, 1), || {});
         while c.busy() && t.elapsed() < Duration::from_secs(5) {
             c.poll((2, 1));
         }
         assert!(c.ready());
         assert_eq!(c.revs, (2, 1));
+    }
+
+    #[test]
+    fn no_second_job_while_one_runs() {
+        let mut c = Compare::new(1, 2, false);
+        assert!(c.needs_job((1, 1)));
+        c.start(Rope::from_str("a
+b"), Rope::from_str("a
+c"), (1, 1), || {});
+        // Inzwischen geändert: erst nach dem laufenden Auftrag wird neu gerechnet.
+        assert!(!c.needs_job((2, 1)), "Auftrag läuft noch");
+        let t = Instant::now();
+        while c.busy() && t.elapsed() < Duration::from_secs(5) {
+            assert!(!c.poll((2, 1)), "veraltetes Ergebnis");
+        }
+        assert!(c.needs_job((2, 1)), "danach neu rechnen");
+        c.start(Rope::from_str("a
+b"), Rope::from_str("a
+b"), (2, 1), || {});
+        while c.busy() && t.elapsed() < Duration::from_secs(5) {
+            c.poll((2, 1));
+        }
+        assert!(!c.needs_job((2, 1)), "Ergebnis passt");
+        assert!(changes(&c.hunks).is_empty());
     }
 }
