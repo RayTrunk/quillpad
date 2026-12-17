@@ -2987,6 +2987,7 @@ dependencies = [
  "md-5 0.10.6",
  "pdf-writer",
  "percent-encoding",
+ "quick-xml 0.42.0",
  "raw-window-handle",
  "regex",
  "rfd",

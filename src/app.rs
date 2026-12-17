@@ -93,6 +93,7 @@ pub enum Action {
     CopyDirPath,
     ToggleReadOnly,
     Codec(crate::codec::Codec),
+    Format(crate::format::FormatKind),
     ShowFind(crate::ui_find::FindTab),
     FindNext,
     FindPrev,
@@ -1348,6 +1349,49 @@ Leim;3;
         }
     }
 
+    /// Formatiert die Auswahl (ohne Auswahl: das Dokument) als JSON oder XML.
+    fn format_selection(&mut self, kind: crate::format::FormatKind) {
+        use crate::format::{self as f, FormatKind as K};
+        let unit = crate::editor::indent_unit(&self.settings.ed);
+        let main = self.cur_view().sels.main();
+        let whole = main.is_empty();
+        let base = if whole {
+            String::new()
+        } else {
+            let d = self.cur_doc();
+            let from = d.line_start(d.text.char_to_line(main.start()));
+            let before = d.slice(from, main.start());
+            if before.chars().all(|c| c == ' ' || c == '\t') { before } else { String::new() }
+        };
+        let json = matches!(kind, K::JsonPretty | K::JsonCompact);
+        let title = crate::t!("format.menu");
+        self.transform_selection(&title, |text| {
+            let r = match kind {
+                K::JsonPretty => f::json_pretty(text, &unit),
+                K::JsonCompact => f::json_compact(text),
+                K::XmlPretty => f::xml_pretty(text, &unit),
+                K::XmlCompact => f::xml_compact(text),
+            };
+            match r {
+                Ok(mut s) => {
+                    if whole && text.ends_with('\n') {
+                        s.push('\n');
+                    }
+                    Ok(f::indent_following_lines(&s, &base))
+                }
+                Err(e) => {
+                    let (line, col, error) = (e.line, e.col, e.detail);
+                    let message = if json {
+                        crate::t!("format.invalid_json", line = line, col = col, error = error)
+                    } else {
+                        crate::t!("format.invalid_xml", line = line, col = col, error = error)
+                    };
+                    Err(TransformError { message, at: Some(e.offset) })
+                }
+            }
+        });
+    }
+
     pub fn select_range(&mut self, a: usize, b: usize) {
         let v = self.cur_view_mut();
         v.sels = SelSet::range(a, b);
@@ -1591,6 +1635,7 @@ Leim;3;
                     })
                 });
             }
+            Action::Format(kind) => self.format_selection(kind),
             Action::ShowFind(tab) => self.show_find(tab),
             Action::FindNext => {
                 self.find_step(false);

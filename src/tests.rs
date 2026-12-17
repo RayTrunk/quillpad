@@ -2740,3 +2740,31 @@ fn transform_on_read_only_doc_shows_message_and_keeps_text() {
         _ => panic!("Meldung erwartet"),
     }
 }
+
+#[test]
+fn format_json_selection_uses_editor_indent_and_one_undo_step() {
+    use crate::format::FormatKind;
+    let mut r = Rig::new();
+    r.app.settings.ed.use_spaces = true;
+    r.app.settings.ed.tab_size = 2;
+    r.set_text("x = {\"a\":[1,2]}");
+    r.app.select_range(4, 15);
+    r.act(Action::Format(FormatKind::JsonPretty));
+    assert_eq!(r.text(), "x = {\n  \"a\": [\n    1,\n    2\n  ]\n}");
+    r.key(Key::Z, Modifiers::CTRL);
+    assert_eq!(r.text(), "x = {\"a\":[1,2]}");
+}
+
+#[test]
+fn format_invalid_json_moves_caret_and_keeps_text() {
+    use crate::format::FormatKind;
+    let mut r = Rig::new();
+    r.set_text("{\n  \"a\": 1,\n  \"b\": x\n}");
+    r.act(Action::Format(FormatKind::JsonPretty));
+    assert_eq!(r.text(), "{\n  \"a\": 1,\n  \"b\": x\n}");
+    match &r.app.dialog {
+        Some(crate::app::Dialog::Message { text, .. }) => assert!(text.contains("Zeile 3, Spalte 8"), "{text}"),
+        _ => panic!("Meldung erwartet"),
+    }
+    assert_eq!(r.app.cur_view().sels.main().head, 19);
+}

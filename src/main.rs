@@ -9,6 +9,7 @@ mod csv;
 mod doc;
 mod editor;
 mod fileio;
+mod format;
 mod highlight;
 mod i18n;
 mod icons;

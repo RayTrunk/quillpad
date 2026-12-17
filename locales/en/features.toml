@@ -15,3 +15,12 @@ html_decode = "Decode HTML entities"
 not_base64 = "The text is not valid Base64. It is left unchanged."
 not_utf8 = "The result is not valid UTF-8 text. The text is left unchanged."
 bad_percent = "Invalid percent encoding at character {pos}. The text is left unchanged."
+
+[format]
+menu = "Format"
+json_pretty = "Pretty-print JSON"
+json_compact = "Compact JSON"
+xml_pretty = "Pretty-print XML"
+xml_compact = "Compact XML"
+invalid_json = "Not valid JSON (line {line}, column {col}):\n{error}"
+invalid_xml = "Not valid XML (line {line}, column {col}):\n{error}"

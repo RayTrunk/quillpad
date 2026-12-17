@@ -1265,6 +1265,17 @@ impl App {
                     mi(ui, p, &crate::t!("codec.html_decode"), "", Action::Codec(Codec::HtmlDecode));
                 });
             });
+            ui.add_enabled_ui(!in_table, |ui| {
+                ui.menu_button(crate::t!("format.menu"), |ui| {
+                    use crate::format::FormatKind;
+                    ui.set_min_width(200.0);
+                    mi(ui, p, &crate::t!("format.json_pretty"), "", Action::Format(FormatKind::JsonPretty));
+                    mi(ui, p, &crate::t!("format.json_compact"), "", Action::Format(FormatKind::JsonCompact));
+                    ui.separator();
+                    mi(ui, p, &crate::t!("format.xml_pretty"), "", Action::Format(FormatKind::XmlPretty));
+                    mi(ui, p, &crate::t!("format.xml_compact"), "", Action::Format(FormatKind::XmlCompact));
+                });
+            });
             ui.menu_button(crate::t!("menu.checksum"), |ui| {
                 ui.set_min_width(160.0);
                 ui.label(RichText::new(crate::t!("menu.checksum_of")).small().weak());
