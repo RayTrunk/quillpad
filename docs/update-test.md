@@ -1,7 +1,7 @@
 # Selbstaktualisierung von Hand testen
 
 Der Test läuft ohne GitHub: Quillpad fragt einen lokalen Webserver nach einem erfundenen Release
-`v9.9.9`. Die lokale Version ist 0.10.0 (`Cargo.toml`), 9.9.9 ist also immer neuer.
+`v9.9.9`. Die lokale Version ist 1.0.0 (`Cargo.toml`), 9.9.9 ist also immer neuer.
 
 **Vor jedem Testfall alle Quillpad-Fenster schließen.** Ein zweiter Start reicht seine Dateien an die
 laufende Instanz weiter und beendet sich; die Umgebungsvariable wirkt dann nicht. Alle Kopien
@@ -19,7 +19,7 @@ cargo build --release
 
 mkdir -p /c/qtest && cd /c/qtest
 cp "$P/target/release/quillpad.exe" quillpad-9.9.9-windows-x64.exe
-cp "$P/target/installer/quillpad-0.10.0-windows-x64-setup.exe" quillpad-9.9.9-windows-x64-setup.exe
+cp "$P/target/installer/quillpad-1.0.0-windows-x64-setup.exe" quillpad-9.9.9-windows-x64-setup.exe
 ```
 
 Linux (auf einem Linux-Rechner): ein bestehendes `quillpad-<version>-linux-x64.tar.gz` entpacken,
@@ -108,7 +108,7 @@ $env:QUILLPAD_UPDATE_API = "http://127.0.0.1:8000/latest.json"; .\quillpad.exe
 ```
 
 Dann **Hilfe → Nach Updates suchen …**. Es erscheint „Update verfügbar“ (Quillpad 9.9.9, du
-verwendest 0.10.0) mit „Jetzt aktualisieren“, „Zur Download-Seite“, „Später“. Die Variable muss für
+verwendest 1.0.0) mit „Jetzt aktualisieren“, „Zur Download-Seite“, „Später“. Die Variable muss für
 den gestarteten Prozess gesetzt sein. Für den Test ist es egal, ob die neu gestartete Instanz sie
 noch hat.
 
@@ -116,7 +116,7 @@ noch hat.
 
 ### Portable Windows
 
-1. `quillpad.exe` (Build 0.10.0) in einen frischen, beschreibbaren Ordner kopieren, z. B.
+1. `quillpad.exe` (Build 1.0.0) in einen frischen, beschreibbaren Ordner kopieren, z. B.
    `C:\qtest-portable`, und von dort mit der Variable starten. Mehrere Tabs öffnen, einen mit
    ungespeichertem Text.
 2. Hilfe → Nach Updates suchen … → „Jetzt aktualisieren“. Anzeige „Lade herunter … x von y MB“,
@@ -167,7 +167,7 @@ Speichern bzw. Verwerfen lässt das Update weiterlaufen.
 
 ### Installer, Einzelbenutzer
 
-Zuerst den 0.10.0-Installer (`target\installer\…-setup.exe`) ausführen, Auswahl „nur für mich“.
+Zuerst den 1.0.0-Installer (`target\installer\…-setup.exe`) ausführen, Auswahl „nur für mich“.
 Dann in PowerShell die installierte exe mit der Variable starten:
 
 ```powershell
@@ -179,7 +179,7 @@ Update anstoßen. Erwartet: Das Setup läuft still (`/SILENT /SUPPRESSMSGBOXES /
 /CURRENTUSER /QUILLPADUPDATE`), danach startet Quillpad neu (das Skript erkennt
 `/QUILLPADUPDATE`; Start über `runasoriginaluser`, ob die Variable dort noch gesetzt ist, ist
 ungeprüft und für den Test egal). Unter „Einstellungen → Apps“ steht der Eintrag Quillpad; die Versionsnummer ist
-0.10.0, siehe Hinweis unten.
+1.0.0, siehe Hinweis unten.
 
 ### Installer, „für alle Benutzer“
 
@@ -210,7 +210,7 @@ Alles auf echtem Linux (WSL hat keine Grafik), Server und Quillpad auf demselben
 
 ## Hinweis: die Version ändert sich nicht
 
-Die „aktualisierte“ Datei ist in Wirklichkeit weiter ein 0.10.0-Build. Der Test beweist nur den
+Die „aktualisierte“ Datei ist in Wirklichkeit weiter ein 1.0.0-Build. Der Test beweist nur den
 Ablauf (laden, prüfen, tauschen, neu starten), nicht die Versionsnummer. Quillpad meldet nach dem
 Update daher erneut, dass 9.9.9 verfügbar ist. Dass getauscht wurde, zeigt der Zeitstempel der
 Datei (`.old` verschwindet sofort wieder), im Installer-Fall das Installationsdatum unter „Apps“.
