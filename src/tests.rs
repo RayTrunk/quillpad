@@ -2615,3 +2615,83 @@ fn status_numbers_are_localized() {
     assert_eq!(crate::ui_chrome::fmt_dec(15.25 / 3.0, 4), "5,0833");
     assert_eq!(crate::ui_chrome::fmt_dec(2.99999, 4), "3");
 }
+
+#[test]
+fn reopen_closed_tab_restores_file_and_caret() {
+    let dir = temp_dir("reopen");
+    let f = dir.join("a.txt");
+    std::fs::write(&f, "eins\nzwei\ndrei").unwrap();
+    let mut r = Rig::new();
+    r.app.open_path(&f);
+    r.frames(2);
+    r.app.select_range(7, 7);
+    r.act(Action::Close);
+    assert!(r.app.docs.values().all(|d| d.path.is_none()));
+    r.key(Key::T, Modifiers::CTRL | Modifiers::SHIFT);
+    assert_eq!(r.app.cur_doc().path.as_deref().and_then(|p| p.file_name()).unwrap(), "a.txt");
+    assert_eq!(r.head(), 7);
+    assert!(r.app.closed.is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn reopen_missing_file_shows_message_and_drops_entry() {
+    let dir = temp_dir("reopen-missing");
+    let f = dir.join("a.txt");
+    std::fs::write(&f, "eins").unwrap();
+    let mut r = Rig::new();
+    r.app.open_path(&f);
+    r.frames(2);
+    r.act(Action::Close);
+    std::fs::remove_file(&f).unwrap();
+    r.act(Action::ReopenClosed);
+    match &r.app.dialog {
+        Some(crate::app::Dialog::Message { text, .. }) => assert!(text.contains("Die Datei gibt es nicht mehr"), "{text}"),
+        _ => panic!("Meldung erwartet"),
+    }
+    assert!(r.app.closed.is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn reopen_only_activates_an_already_open_file() {
+    let dir = temp_dir("reopen-open");
+    let (a, b) = (dir.join("a.txt"), dir.join("b.txt"));
+    std::fs::write(&a, "eins").unwrap();
+    std::fs::write(&b, "zwei").unwrap();
+    let mut r = Rig::new();
+    r.app.open_path(&a);
+    r.frames(2);
+    r.act(Action::Close);
+    r.app.open_path(&a);
+    r.app.open_path(&b);
+    r.frames(2);
+    r.act(Action::ReopenClosed);
+    assert_eq!(r.app.cur_doc().path.as_deref().and_then(|p| p.file_name()).unwrap(), "a.txt");
+    assert_eq!(r.app.docs.values().filter(|d| d.path.as_deref().and_then(|p| p.file_name()).is_some_and(|n| n == "a.txt")).count(), 1);
+    assert_eq!(r.app.panes[0].tabs.len(), 2);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn reopen_list_keeps_twenty_and_skips_untitled() {
+    let dir = temp_dir("reopen-list");
+    let mut r = Rig::new();
+    for i in 0..22 {
+        let f = dir.join(format!("f{i}.txt"));
+        std::fs::write(&f, "x").unwrap();
+        r.app.open_path(&f);
+        r.frames(1);
+        r.act(Action::Close);
+    }
+    assert_eq!(r.app.closed.len(), 20);
+    assert_eq!(r.app.closed[0].path.file_name().unwrap(), "f2.txt");
+    assert_eq!(r.app.closed[19].path.file_name().unwrap(), "f21.txt");
+    r.act(Action::New);
+    r.typed("x");
+    let id = r.app.cur_doc().id;
+    r.act(Action::Close);
+    r.app.confirm_close_answer(id, Some(false));
+    assert_eq!(r.app.closed.len(), 20);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

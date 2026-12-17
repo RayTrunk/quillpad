@@ -1,0 +1,5 @@
+# Neue Funktionen Dezember 2026 (Tab wieder öffnen, Formatieren, Kodieren, …)
+
+[reopen]
+menu = "Rouvrir l’onglet fermé"
+missing = "Le fichier n’existe plus :\n{path}"

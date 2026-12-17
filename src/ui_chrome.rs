@@ -261,6 +261,7 @@ pub fn shortcuts() -> Vec<Shortcut> {
         sc!("Ctrl+Alt+S", "shortcut.save_as", true, false, true, S, false, A::SaveAs),
         sc!("Ctrl+Shift+S", "menu.save_all", true, true, false, S, false, A::SaveAll),
         sc!("Ctrl+W", "menu.close", true, false, false, W, false, A::Close),
+        sc!("Ctrl+Shift+T", "reopen.menu", true, true, false, T, false, A::ReopenClosed),
         sc!("Ctrl+Shift+W", "menu.close_all", true, true, false, W, false, A::CloseAll),
         sc!("Ctrl+P", "tool.print", true, false, false, P, false, A::Print),
         sc!("Ctrl+Tab", "menu.next_tab", true, false, false, Tab, false, A::NextTab),
@@ -1012,6 +1013,7 @@ impl App {
             )
         };
         let recent = self.settings.recent.clone();
+        let closed_empty = self.closed.is_empty();
         let (cur_enc, cur_eol, cur_lang) = {
             let d = self.cur_doc();
             (d.enc, d.eol, d.hl.language.clone())
@@ -1039,6 +1041,7 @@ impl App {
                     mi(ui, p, r, "", Action::OpenPath(r.into()));
                 }
             });
+            mi_en(ui, p, &crate::t!("reopen.menu"), "Ctrl+Shift+T", !closed_empty, Action::ReopenClosed);
             mi_en(ui, p, &crate::t!("menu.reload"), "", doc_has_path, Action::Reload);
             ui.separator();
             mi(ui, p, &crate::t!("menu.save"), "Ctrl+S", Action::Save);

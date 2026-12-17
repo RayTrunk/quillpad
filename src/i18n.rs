@@ -76,11 +76,12 @@ macro_rules! areas {
             include_str!(concat!("../locales/", $lang, "/find.toml")),
             include_str!(concat!("../locales/", $lang, "/panels.toml")),
             include_str!(concat!("../locales/", $lang, "/app.toml")),
+            include_str!(concat!("../locales/", $lang, "/features.toml")),
         ]
     };
 }
 
-fn sources(l: Lang) -> [&'static str; 5] {
+fn sources(l: Lang) -> [&'static str; 6] {
     match l {
         Lang::En => areas!("en"),
         Lang::De => areas!("de"),

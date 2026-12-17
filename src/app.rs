@@ -16,6 +16,17 @@ use std::time::{Duration, Instant};
 pub const APP_NAME: &str = "Quillpad";
 /// Einträge unter „Zuletzt geöffnet“.
 pub const RECENT_MAX: usize = 10;
+/// So viele geschlossene Tabs merkt sich die Sitzung zum Wiederöffnen.
+pub const CLOSED_MAX: usize = 20;
+
+/// Ein geschlossener Tab mit Datei: Pfad, Schreibmarke und Bildlauf.
+#[derive(Clone, Debug)]
+pub struct ClosedTab {
+    pub path: PathBuf,
+    pub anchor: usize,
+    pub head: usize,
+    pub top_row: f64,
+}
 /// Abstand der automatischen Sicherung.
 pub const BACKUP_INTERVAL_MS: u64 = 5000;
 
@@ -58,6 +69,7 @@ pub enum Action {
     SaveAll,
     Rename,
     Close,
+    ReopenClosed,
     CloseAll,
     CloseOthers,
     CloseTab(usize, usize),
@@ -190,6 +202,8 @@ pub struct App {
     pub results: Results,
     pub dialog: Option<Dialog>,
     pub closing: Vec<DocId>,
+    /// Geschlossene Tabs dieser Sitzung, der älteste vorne.
+    pub closed: Vec<ClosedTab>,
     pub exit_after_close: bool,
     pub shot: Option<Shot>,
     pub editor_focused: bool,
@@ -261,6 +275,7 @@ impl App {
             results: Results::default(),
             dialog: None,
             closing: Vec::new(),
+            closed: Vec::new(),
             exit_after_close: false,
             shot: None,
             editor_focused: true,
@@ -934,7 +949,7 @@ Leim;3;
             return;
         }
         let id = self.panes[pane].tabs[idx].doc;
-        self.panes[pane].tabs.remove(idx);
+        let v = self.panes[pane].tabs.remove(idx);
         let p = &mut self.panes[pane];
         if p.active >= p.tabs.len() {
             p.active = p.tabs.len().saturating_sub(1);
@@ -943,6 +958,13 @@ Leim;3;
         }
         if !self.panes.iter().any(|p| p.tabs.iter().any(|v| v.doc == id)) {
             self.remove_backup(id);
+            if let Some(path) = self.docs.get(&id).and_then(|d| d.path.clone()) {
+                let m = v.sels.main();
+                self.closed.retain(|c| c.path != path);
+                self.closed.push(ClosedTab { path, anchor: m.anchor, head: m.head, top_row: v.top_row });
+                let extra = self.closed.len().saturating_sub(CLOSED_MAX);
+                self.closed.drain(..extra);
+            }
             self.docs.remove(&id);
         }
         if self.panes[1].tabs.is_empty() {
@@ -962,6 +984,27 @@ Leim;3;
         if !self.panes[self.active_pane].tabs.is_empty() {
             self.focus_editor();
         }
+    }
+
+    /// Öffnet den zuletzt geschlossenen Tab wieder, mit Schreibmarke und Bildlauf.
+    pub fn reopen_closed(&mut self) {
+        let Some(t) = self.closed.pop() else { return };
+        if !t.path.exists() {
+            self.message(&crate::t!("reopen.menu"), crate::t!("reopen.missing", path = t.path.display()));
+            return;
+        }
+        // Ist die Datei schon offen, wird sie nur nach vorn geholt.
+        let open = self.docs.values().find(|d| d.path.as_deref() == Some(t.path.as_path())).map(|d| d.id);
+        if let Some(id) = open {
+            self.activate_doc(id);
+            return;
+        }
+        let Some(id) = self.open_path(&t.path) else { return };
+        let n = self.docs[&id].len();
+        let v = self.cur_view_mut();
+        v.sels = SelSet::range(t.anchor.min(n), t.head.min(n));
+        v.top_row = t.top_row;
+        v.want_reveal = true;
     }
 
     /// Schließt eine Ansicht; ist es die letzte eines geänderten Dokuments, wird nachgefragt.
@@ -1424,6 +1467,7 @@ Leim;3;
                 let i = self.panes[p].active;
                 self.request_close_view(p, i);
             }
+            Action::ReopenClosed => self.reopen_closed(),
             Action::CloseAll => {
                 self.closing = self.docs.keys().copied().collect();
                 self.closing.sort();

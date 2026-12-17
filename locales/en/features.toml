@@ -1,0 +1,5 @@
+# Neue Funktionen Dezember 2026 (Tab wieder öffnen, Formatieren, Kodieren, …)
+
+[reopen]
+menu = "Reopen closed tab"
+missing = "The file no longer exists:\n{path}"
