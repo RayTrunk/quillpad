@@ -15,6 +15,19 @@ pub enum AutoSave {
     OnFocusLoss,
 }
 
+fn autosave_or_off<'de, D: serde::Deserializer<'de>>(d: D) -> Result<AutoSave, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Lenient {
+        Known(AutoSave),
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Lenient::deserialize(d)? {
+        Lenient::Known(a) => a,
+        Lenient::Other(_) => AutoSave::Off,
+    })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -38,6 +51,9 @@ pub struct Settings {
     pub large_file_mb: u64,
     pub suppress_2gb_warning: bool,
     pub auto_reload: bool,
+    /// Ein unbekannter Wert (etwa aus einer neueren Version) wird zu „Aus“, statt alle
+    /// Einstellungen zu verwerfen.
+    #[serde(deserialize_with = "autosave_or_off")]
     pub autosave: AutoSave,
     /// Beim Start höchstens einmal am Tag bei GitHub nach einer neueren Version fragen.
     pub update_check: bool,
@@ -229,6 +245,15 @@ mod tests {
         assert_eq!(s.autosave, AutoSave::AfterPause);
         let old: Settings = serde_json::from_str(r#"{"font_size":14}"#).unwrap();
         assert_eq!(old.autosave, AutoSave::Off);
+    }
+
+    #[test]
+    fn unknown_autosave_value_falls_back_to_off_and_keeps_the_rest() {
+        // Einstellungen einer neueren Version mit einer Art, die es hier nicht gibt.
+        for json in [r#"{"autosave":"every_minute","font_size":20}"#, r#"{"autosave":5,"font_size":20}"#, r#"{"autosave":null,"font_size":20}"#] {
+            let s: Settings = serde_json::from_str(json).unwrap_or_else(|e| panic!("{json}: {e}"));
+            assert_eq!((s.autosave, s.font_size), (AutoSave::Off, 20.0), "{json}");
+        }
     }
 
     #[test]
