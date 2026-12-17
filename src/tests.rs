@@ -2756,6 +2756,35 @@ fn format_json_selection_uses_editor_indent_and_one_undo_step() {
 }
 
 #[test]
+fn format_indented_xml_selection_keeps_multiline_cdata_and_comments() {
+    use crate::format::FormatKind;
+    let mut r = Rig::new();
+    r.app.settings.ed.use_spaces = true;
+    r.app.settings.ed.tab_size = 2;
+    let text = "x:
+  <r><a><![CDATA[eins
+zwei]]></a><!-- k1
+k2 --><b/></r>";
+    r.set_text(text);
+    let start = text.find('<').unwrap();
+    r.app.select_range(start, text.chars().count());
+    r.act(Action::Format(FormatKind::XmlPretty));
+    assert_eq!(r.text(), "x:
+  <r>
+    <a><![CDATA[eins
+zwei]]></a>
+    <!-- k1
+k2 -->
+    <b/>
+  </r>");
+    // Kompakt bekommt gar keine Einrückung in den mehrzeiligen Inhalt.
+    r.key(Key::Z, Modifiers::CTRL);
+    r.app.select_range(start, text.chars().count());
+    r.act(Action::Format(FormatKind::XmlCompact));
+    assert_eq!(r.text(), text);
+}
+
+#[test]
 fn format_invalid_json_moves_caret_and_keeps_text() {
     use crate::format::FormatKind;
     let mut r = Rig::new();

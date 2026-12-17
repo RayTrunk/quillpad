@@ -204,7 +204,9 @@ fn xml_events(input: &str) -> Result<Vec<Ev>, FormatError> {
     Ok(events)
 }
 
-fn xml_layout(input: &str, unit: Option<&str>) -> Result<String, FormatError> {
+/// `unit`: Einrückung je Ebene (`None` = kompakt); `base` steht vor jeder Zeile, die das
+/// Layout selbst beginnt, nie in mehrzeiligem Inhalt (CDATA, Kommentar, Text).
+fn xml_layout(input: &str, unit: Option<&str>, base: &str) -> Result<String, FormatError> {
     let events = xml_events(input)?;
     let mut out = String::new();
     let mut depth = 0usize;
@@ -213,6 +215,7 @@ fn xml_layout(input: &str, unit: Option<&str>) -> Result<String, FormatError> {
         if let Some(u) = unit {
             if !out.is_empty() {
                 out.push('\n');
+                out.push_str(base);
             }
             for _ in 0..depth {
                 out.push_str(u);
@@ -274,14 +277,21 @@ fn xml_layout(input: &str, unit: Option<&str>) -> Result<String, FormatError> {
 }
 
 pub fn xml_pretty(input: &str, unit: &str) -> Result<String, FormatError> {
-    xml_layout(input, Some(unit))
+    xml_pretty_at(input, unit, "")
+}
+
+/// Wie `xml_pretty` für eine Auswahl, die mit der Einrückung `base` beginnt: jede neue Zeile
+/// bekommt `base` vorangestellt, mehrzeiliger Inhalt bleibt unverändert.
+pub fn xml_pretty_at(input: &str, unit: &str, base: &str) -> Result<String, FormatError> {
+    xml_layout(input, Some(unit), base)
 }
 
 pub fn xml_compact(input: &str) -> Result<String, FormatError> {
-    xml_layout(input, None)
+    xml_layout(input, None, "")
 }
 
-/// Stellt jeder Zeile außer der ersten `base` voran (Auswahl, die eingerückt beginnt).
+/// Stellt jeder Zeile außer der ersten `base` voran (Auswahl, die eingerückt beginnt). Nur für
+/// JSON: dort enthält die Ausgabe keine Zeilenumbrüche innerhalb von Werten.
 pub fn indent_following_lines(s: &str, base: &str) -> String {
     if base.is_empty() {
         return s.to_string();

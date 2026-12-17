@@ -1859,7 +1859,7 @@ Leim;3;
             let r = match kind {
                 K::JsonPretty => f::json_pretty(text, &unit),
                 K::JsonCompact => f::json_compact(text),
-                K::XmlPretty => f::xml_pretty(text, &unit),
+                K::XmlPretty => f::xml_pretty_at(text, &unit, &base),
                 K::XmlCompact => f::xml_compact(text),
             };
             match r {
@@ -1867,7 +1867,8 @@ Leim;3;
                     if whole && text.ends_with('\n') {
                         s.push('\n');
                     }
-                    Ok(f::indent_following_lines(&s, &base))
+                    // XML setzt `base` selbst, nur an eigenen Zeilenanfängen.
+                    Ok(if json { f::indent_following_lines(&s, &base) } else { s })
                 }
                 Err(e) => {
                     let (line, col, error) = (e.line, e.col, e.detail);
