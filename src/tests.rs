@@ -2885,3 +2885,142 @@ fn autosave_waits_while_external_change_prompt_is_open() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+#[test]
+fn changed_shortcut_runs_and_menu_shows_it() {
+    let mut r = Rig::new();
+    r.app.assign_shortcut("Ctrl+N", "Ctrl+Alt+K").unwrap();
+    r.key(Key::K, Modifiers::CTRL | Modifiers::ALT);
+    assert_eq!(r.app.panes[0].tabs.len(), 2);
+    r.key(Key::N, Modifiers::CTRL);
+    assert_eq!(r.app.panes[0].tabs.len(), 2, "alte Taste wirkt nicht mehr");
+    assert_eq!(crate::keymap::effective("Ctrl+N"), "Ctrl+Alt+K");
+    assert_eq!(r.app.settings.keys.get("Ctrl+N").map(String::as_str), Some("Ctrl+Alt+K"));
+}
+
+#[test]
+fn conflict_is_reported_and_replace_moves_the_key() {
+    let mut r = Rig::new();
+    assert!(matches!(r.app.assign_shortcut("Ctrl+N", "Ctrl+O"), Err(crate::keymap::AssignError::Conflict(o)) if o == "Ctrl+O"));
+    assert_eq!(crate::keymap::effective("Ctrl+N"), "Ctrl+N", "nichts geändert");
+    r.app.force_assign_shortcut("Ctrl+N", "Ctrl+O");
+    assert_eq!(crate::keymap::effective("Ctrl+O"), "");
+    r.key(Key::O, Modifiers::CTRL);
+    assert_eq!(r.app.panes[0].tabs.len(), 2, "Strg+O legt jetzt ein neues Dokument an");
+}
+
+#[test]
+fn reset_after_replace_makes_command_reachable_again() {
+    use crate::keymap::AssignError;
+    let mut r = Rig::new();
+    r.app.force_assign_shortcut("Ctrl+N", "Ctrl+O");
+    assert!(matches!(r.app.reset_shortcut("Ctrl+O"), Err(AssignError::Conflict(o)) if o == "Ctrl+N"));
+    assert_eq!(crate::keymap::effective("Ctrl+O"), "", "abgelehntes Zurücksetzen ändert nichts");
+    r.app.reset_all_shortcuts();
+    assert!(r.app.settings.keys.is_empty());
+    assert_eq!(crate::keymap::effective("Ctrl+O"), "Ctrl+O");
+    assert_eq!(crate::keymap::effective("Ctrl+N"), "Ctrl+N");
+    r.key(Key::N, Modifiers::CTRL);
+    assert_eq!(r.app.panes[0].tabs.len(), 2, "Strg+N legt wieder ein neues Dokument an");
+}
+
+#[test]
+fn reset_moves_the_key_back_when_the_other_entry_lost_it() {
+    // Zurücksetzen des Eintrags, der seine Taste abgeben musste, holt sie über „Ersetzen“ zurück.
+    let mut r = Rig::new();
+    r.app.force_assign_shortcut("Ctrl+N", "Ctrl+O");
+    r.app.force_assign_shortcut("Ctrl+O", "Ctrl+O");
+    assert_eq!(crate::keymap::effective("Ctrl+O"), "Ctrl+O");
+    assert_eq!(crate::keymap::effective("Ctrl+N"), "");
+    assert!(!r.app.settings.keys.contains_key("Ctrl+O"), "Standard wird nicht gespeichert");
+    assert!(r.app.reset_shortcut("Ctrl+N").is_ok());
+    assert!(r.app.settings.keys.is_empty());
+}
+
+#[test]
+fn reserved_and_bare_keys_are_refused() {
+    use crate::keymap::AssignError;
+    let mut r = Rig::new();
+    assert!(matches!(r.app.assign_shortcut("Ctrl+N", "Ctrl+C"), Err(AssignError::Reserved)));
+    assert!(matches!(r.app.assign_shortcut("Ctrl+N", "Shift+Ins"), Err(AssignError::Reserved)));
+    assert!(matches!(r.app.assign_shortcut("Ctrl+N", "K"), Err(AssignError::NeedModifier)));
+    assert!(matches!(r.app.assign_shortcut("Ctrl+N", "Shift+K"), Err(AssignError::NeedModifier)));
+    assert!(matches!(r.app.assign_shortcut("table:Ctrl+Shift+C", "Ctrl+Alt+C"), Err(AssignError::Fixed)));
+    assert!(matches!(r.app.assign_shortcut("Ctrl+C", "Ctrl+Alt+C"), Err(AssignError::Fixed)));
+    assert!(r.app.settings.keys.is_empty());
+    assert!(r.app.assign_shortcut("Ctrl+N", "F9").is_ok());
+    r.key(Key::F9, Modifiers::NONE);
+    assert_eq!(r.app.panes[0].tabs.len(), 2, "F9 ohne Strg wirkt");
+}
+
+#[test]
+fn table_and_general_shortcuts_may_share_a_combination() {
+    let mut r = Rig::new();
+    assert!(r.app.assign_shortcut("table:Ctrl+Shift+L", "Ctrl+Shift+F").is_ok(), "Tabelle und allgemein überschneiden sich nicht");
+    assert!(matches!(r.app.assign_shortcut("table:Ctrl+Enter", "Ctrl+Shift+F"), Err(crate::keymap::AssignError::Conflict(o)) if o == "table:Ctrl+Shift+L"));
+    assert_eq!(crate::keymap::effective_table("Ctrl+Shift+L"), "Ctrl+Shift+F");
+    assert_eq!(crate::keymap::effective("Ctrl+Shift+F"), "Ctrl+Shift+F");
+}
+
+#[test]
+fn recording_in_the_dialog_takes_the_next_combination() {
+    let mut r = Rig::new();
+    r.act(Action::Shortcuts);
+    if let Some(crate::app::Dialog::Shortcuts(k)) = &mut r.app.dialog {
+        k.recording = Some("Ctrl+N".into());
+    }
+    r.key(Key::J, Modifiers::CTRL | Modifiers::ALT);
+    assert_eq!(crate::keymap::effective("Ctrl+N"), "Ctrl+Alt+J");
+    assert_eq!(r.app.panes[0].tabs.len(), 1, "beim Aufnehmen läuft kein Befehl");
+    let Some(crate::app::Dialog::Shortcuts(k)) = &mut r.app.dialog else { panic!("Fenster bleibt offen") };
+    assert!(k.recording.is_none());
+    k.recording = Some("Ctrl+N".into());
+    r.key(Key::Escape, Modifiers::NONE);
+    let Some(crate::app::Dialog::Shortcuts(k)) = &r.app.dialog else { panic!("Esc schließt das Fenster nicht") };
+    assert!(k.recording.is_none());
+    assert_eq!(crate::keymap::effective("Ctrl+N"), "Ctrl+Alt+J", "nichts geändert");
+}
+
+#[test]
+fn recording_a_taken_combination_asks_and_bare_keys_leave_a_note() {
+    let mut r = Rig::new();
+    r.act(Action::Shortcuts);
+    let start = |r: &mut Rig| {
+        if let Some(crate::app::Dialog::Shortcuts(k)) = &mut r.app.dialog {
+            k.recording = Some("Ctrl+N".into());
+        }
+    };
+    start(&mut r);
+    r.typed("x");
+    r.key(Key::X, Modifiers::NONE);
+    {
+        let Some(crate::app::Dialog::Shortcuts(k)) = &r.app.dialog else { panic!() };
+        assert!(k.note.is_some(), "Hinweis auf Strg/Alt");
+        assert!(k.recording.is_some(), "Aufnahme läuft weiter");
+    }
+    assert_eq!(r.text(), "", "beim Aufnehmen wird nichts getippt");
+    r.frame_with(vec![Event::Copy]);
+    {
+        let Some(crate::app::Dialog::Shortcuts(k)) = &r.app.dialog else { panic!() };
+        assert!(k.note.as_deref().is_some_and(|n| n.contains("Strg+C")), "{:?}", k.note);
+    }
+    r.key(Key::O, Modifiers::CTRL);
+    let Some(crate::app::Dialog::Shortcuts(k)) = &r.app.dialog else { panic!() };
+    let c = k.conflict.as_ref().expect("Konflikt wird gezeigt");
+    assert_eq!((c.id.as_str(), c.keys.as_str(), c.other.as_str()), ("Ctrl+N", "Ctrl+O", "Ctrl+O"));
+    assert_eq!(crate::keymap::effective("Ctrl+N"), "Ctrl+N");
+    assert!(r.shown_text().contains("Ersetzen"));
+}
+
+#[test]
+fn shortcuts_dialog_lists_fixed_entries_and_the_changed_key() {
+    let mut r = Rig::new();
+    r.app.assign_shortcut("Ctrl+N", "Ctrl+Alt+K").unwrap();
+    r.act(Action::Shortcuts);
+    let shown = r.shown_text();
+    assert!(shown.contains("Strg+Alt+K"), "{shown}");
+    assert!(shown.contains("Alle zurücksetzen"));
+    // Die festen Zeilen stehen am Ende der Liste, außerhalb des sichtbaren Bereichs.
+    let fixed: Vec<String> = crate::ui_chrome::shortcuts().iter().filter(|s| s.fixed).map(|s| s.id()).collect();
+    assert_eq!(fixed, ["table:Ctrl+Shift+C", "Ctrl+X", "Ctrl+C", "Ctrl+V", "Shift+Del", "Ctrl+Ins", "Shift+Ins"]);
+}

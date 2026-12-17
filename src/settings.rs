@@ -2,6 +2,7 @@
 use crate::editor::EdOpts;
 use crate::theme::ThemeId;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Wann geänderte Dateien ohne Nachfrage gespeichert werden.
@@ -44,6 +45,9 @@ pub struct Settings {
     pub last_update_check: i64,
     /// Einstellungen für das Drucken.
     pub print: PrintSettings,
+    /// Geänderte Tastenkürzel: Kennung (Standardkombination) → Kombination, "" = keins.
+    /// Nur Abweichungen vom Standard, siehe `keymap`.
+    pub keys: BTreeMap<String, String>,
 }
 
 /// Druckeinstellungen: Schrift, Ränder, Kopf- und Fußzeile, Drucker und Papier.
@@ -113,6 +117,7 @@ impl Default for Settings {
             update_check: true,
             last_update_check: 0,
             print: PrintSettings::default(),
+            keys: BTreeMap::new(),
         }
     }
 }
@@ -222,6 +227,16 @@ mod tests {
         assert_eq!(s.autosave, AutoSave::AfterPause);
         let old: Settings = serde_json::from_str(r#"{"font_size":14}"#).unwrap();
         assert_eq!(old.autosave, AutoSave::Off);
+    }
+
+    #[test]
+    fn shortcut_changes_survive_a_roundtrip_and_old_settings_have_none() {
+        let mut s = Settings::default();
+        s.keys.insert("Ctrl+N".into(), "Ctrl+Alt+K".into());
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.keys.get("Ctrl+N").map(String::as_str), Some("Ctrl+Alt+K"));
+        let old: Settings = serde_json::from_str(r#"{"font_size":14}"#).unwrap();
+        assert!(old.keys.is_empty());
     }
 
     #[test]

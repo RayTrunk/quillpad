@@ -749,22 +749,76 @@ impl App {
                     self.focus_editor();
                 }
             }
-            Dialog::Shortcuts => {
+            Dialog::Shortcuts(k) => {
+                let table = ui_chrome::shortcuts();
+                let label_of = |id: &str| table.iter().find(|s| s.id() == id).map(|s| s.label_text()).unwrap_or_default();
+                // Esc beendet erst die Konfliktfrage, dann das Fenster (die Aufnahme beendet es vorher).
+                let esc_closes = esc && k.conflict.is_none();
                 center(&t!("dialog.shortcuts_title")).show(ctx, |ui| {
-                    ui.set_min_width(400.0);
+                    ui.set_min_width(520.0);
+                    if let Some(c) = &k.conflict {
+                        let keys = crate::i18n::keys(&c.keys);
+                        ui.label(RichText::new(t!("keys.conflict", keys = keys, other = label_of(&c.other))).strong());
+                        let (id, keys) = (c.id.clone(), c.keys.clone());
+                        ui.horizontal(|ui| {
+                            if ui.button(t!("keys.replace")).clicked() {
+                                self.force_assign_shortcut(&id, &keys);
+                                k.conflict = None;
+                            }
+                            if ui.button(t!("dialog.cancel")).clicked() || esc {
+                                k.conflict = None;
+                            }
+                        });
+                        ui.separator();
+                    } else if let Some(n) = &k.note {
+                        ui.label(RichText::new(n.as_str()).strong());
+                        ui.separator();
+                    }
                     egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
-                        egui::Grid::new("keys").num_columns(2).striped(true).spacing([18.0, 3.0]).show(ui, |ui| {
-                            for s in ui_chrome::shortcuts() {
+                        egui::Grid::new("keys").num_columns(3).striped(true).spacing([18.0, 3.0]).show(ui, |ui| {
+                            for s in &table {
+                                let id = s.id();
                                 ui.label(s.label_text());
-                                ui.label(RichText::new(s.keys_text()).weak());
+                                if k.recording.as_deref() == Some(id.as_str()) {
+                                    ui.label(RichText::new(t!("keys.press")).strong());
+                                } else if s.keys.is_empty() {
+                                    ui.label(RichText::new(t!("keys.none")).weak());
+                                } else {
+                                    ui.label(RichText::new(s.keys_text()).weak());
+                                }
+                                if s.fixed {
+                                    ui.label(RichText::new(t!("keys.fixed")).weak()).on_hover_text(t!("keys.fixed_tip"));
+                                } else {
+                                    ui.horizontal(|ui| {
+                                        if ui.button(t!("keys.change")).clicked() {
+                                            k.recording = Some(id.clone());
+                                            k.note = None;
+                                            k.conflict = None;
+                                        }
+                                        if ui.add_enabled(s.keys != s.default_keys, egui::Button::new(t!("keys.reset"))).clicked() {
+                                            k.recording = None;
+                                            k.note = None;
+                                            k.conflict = None;
+                                            if let Err(crate::keymap::AssignError::Conflict(other)) = self.reset_shortcut(&id) {
+                                                k.conflict = Some(crate::keymap::Conflict { id: id.clone(), keys: s.default_keys.to_string(), other });
+                                            }
+                                        }
+                                    });
+                                }
                                 ui.end_row();
                             }
                         });
                     });
                     ui.add_space(6.0);
-                    if ui.button(t!("dialog.close")).clicked() || esc {
-                        keep = false;
-                    }
+                    ui.horizontal(|ui| {
+                        if ui.button(t!("keys.reset_all")).clicked() {
+                            self.reset_all_shortcuts();
+                            **k = crate::keymap::KeysUi::default();
+                        }
+                        if ui.button(t!("dialog.close")).clicked() || esc_closes {
+                            keep = false;
+                        }
+                    });
                 });
             }
             Dialog::Column { text, numbers, start, step, repeat, leading, format } => {

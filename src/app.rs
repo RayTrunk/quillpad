@@ -162,7 +162,7 @@ pub enum Dialog {
     About,
     Summary { text: String },
     Prefs,
-    Shortcuts,
+    Shortcuts(Box<crate::keymap::KeysUi>),
     Column { text: String, numbers: bool, start: String, step: String, repeat: String, leading: u8, format: u8 },
     ConfirmReplaceOpen,
     Hash { title: String, value: String },
@@ -268,6 +268,7 @@ impl App {
         if settings.ed.tab_size == 0 {
             settings.ed.tab_size = 4;
         }
+        crate::keymap::install(&settings.keys);
         let mut app = App {
             ctx,
             storage,
@@ -427,7 +428,7 @@ Leim;3;
                 }
                 "prefs" => self.dialog = Some(Dialog::Prefs),
                 "about" => self.dialog = Some(Dialog::About),
-                "shortcuts" => self.dialog = Some(Dialog::Shortcuts),
+                "shortcuts" => self.dialog = Some(Dialog::Shortcuts(Box::default())),
                 "goto" => self.pending.push(Action::GoToDialog),
                 "column" => self.pending.push(Action::ColumnEditor),
                 "print" => self.pending.push(Action::Print),
@@ -1913,7 +1914,7 @@ Leim;3;
                 self.settings.theme = t;
                 self.style_dirty = true;
             }
-            Action::Shortcuts => self.dialog = Some(Dialog::Shortcuts),
+            Action::Shortcuts => self.dialog = Some(Dialog::Shortcuts(Box::default())),
             Action::About => self.dialog = Some(Dialog::About),
             Action::CheckUpdates => self.start_update_check(true),
             Action::ColumnEditor => {
@@ -2071,6 +2072,57 @@ Leim;3;
             self.install_on_close(ctx);
         }
     }
+}
+
+/// Tastenkürzel ändern. `id` ist die Kennung eines Eintrags der Kürzeltabelle (`keymap::id`).
+impl App {
+    /// Legt `keys` auf den Eintrag `id`. Gehört die Kombination schon einem anderen Eintrag
+    /// derselben Gruppe (allgemein oder Tabelle), bleibt alles, wie es war.
+    pub fn assign_shortcut(&mut self, id: &str, keys: &str) -> Result<(), crate::keymap::AssignError> {
+        use crate::keymap::AssignError;
+        let table = crate::ui_chrome::shortcuts();
+        let me = table.iter().find(|s| s.id() == id && !s.fixed).ok_or(AssignError::Fixed)?;
+        let combo = crate::keymap::check(keys)?;
+        let taken = table.iter().find(|o| !o.fixed && o.table_only == me.table_only && o.id() != id && crate::keymap::parse(&o.keys) == Some(combo));
+        if let Some(o) = taken {
+            return Err(AssignError::Conflict(o.id()));
+        }
+        self.store_shortcut(id, crate::keymap::text(combo));
+        Ok(())
+    }
+
+    /// Wie `assign_shortcut`, nimmt die Kombination aber dem anderen Eintrag weg (der dann keins hat).
+    pub fn force_assign_shortcut(&mut self, id: &str, keys: &str) {
+        if let Err(crate::keymap::AssignError::Conflict(other)) = self.assign_shortcut(id, keys) {
+            self.store_shortcut(&other, String::new());
+            let _ = self.assign_shortcut(id, keys);
+        }
+    }
+
+    /// Zurück zum Standard; belegt ihn inzwischen ein anderer Eintrag, kommt die Konfliktfrage.
+    pub fn reset_shortcut(&mut self, id: &str) -> Result<(), crate::keymap::AssignError> {
+        self.assign_shortcut(id, default_of(id))
+    }
+
+    pub fn reset_all_shortcuts(&mut self) {
+        self.settings.keys.clear();
+        crate::keymap::install(&self.settings.keys);
+    }
+
+    /// Merkt nur Abweichungen vom Standard und macht sie sofort wirksam.
+    fn store_shortcut(&mut self, id: &str, keys: String) {
+        if keys == default_of(id) {
+            self.settings.keys.remove(id);
+        } else {
+            self.settings.keys.insert(id.to_string(), keys);
+        }
+        crate::keymap::install(&self.settings.keys);
+    }
+}
+
+/// Standardkombination eines Eintrags: seine Kennung ohne „table:“.
+fn default_of(id: &str) -> &str {
+    id.strip_prefix("table:").unwrap_or(id)
 }
 
 /// Beispiel-Release 9.9.9 mit allen Dateien für Bildschirmfotos und Tests; der Plan zeigt auf

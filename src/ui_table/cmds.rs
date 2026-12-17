@@ -48,7 +48,7 @@ impl TableCmd {
         }
     }
 
-    /// Kürzel wie in der Kürzeltabelle (englische Schreibweise).
+    /// Standardkürzel wie in der Kürzeltabelle (englische Schreibweise); angezeigt wird `keymap::effective_table`.
     pub fn keys(self) -> &'static str {
         match self {
             TableCmd::CopyWithHeader => "Ctrl+Shift+C",
@@ -147,7 +147,7 @@ pub fn clip_items(ui: &mut Ui, s: &CmdState) -> Option<ClipCmd> {
         if c == ClipCmd::SelectAll {
             ui.separator();
         }
-        let b = Button::new(c.label()).shortcut_text(crate::i18n::keys(c.keys()));
+        let b = Button::new(c.label()).shortcut_text(crate::i18n::keys(&crate::keymap::effective(c.keys())));
         if ui.add_enabled(s.clip_enabled(c), b).clicked() {
             picked = Some(c);
             ui.close_menu();
@@ -172,8 +172,9 @@ pub fn menu_items(ui: &mut Ui, s: &CmdState) -> Option<TableCmd> {
         }
         for &c in g.iter() {
             let mut b = Button::new(c.label());
-            if !c.keys().is_empty() {
-                b = b.shortcut_text(crate::i18n::keys(c.keys()));
+            let keys = crate::keymap::effective_table(c.keys());
+            if !keys.is_empty() {
+                b = b.shortcut_text(crate::i18n::keys(&keys));
             }
             if ui.add_enabled(s.enabled(c), b).clicked() {
                 picked = Some(c);

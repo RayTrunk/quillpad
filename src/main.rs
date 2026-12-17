@@ -14,6 +14,7 @@ mod highlight;
 mod i18n;
 mod icons;
 mod instance;
+mod keymap;
 mod print;
 mod search;
 mod settings;

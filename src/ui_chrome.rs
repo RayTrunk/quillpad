@@ -5,6 +5,7 @@ use crate::editor;
 use crate::fileio::{self, Enc, Eol};
 use crate::highlight;
 use crate::icons::{self, Icon};
+use crate::keymap::{self, Combo};
 use crate::theme::{self, ThemeId};
 use crate::textops::CaseKind;
 use crate::ui_find::FindTab;
@@ -173,25 +174,43 @@ pub fn chrome(t: ThemeId) -> Chrome {
     crate::theme::chrome(t)
 }
 
-/// Ein Eintrag der Tastenkürzel-Tabelle. `keys` steht englisch ("Ctrl+Shift+S"),
-/// `label` ist ein Übersetzungsschlüssel; angezeigt wird beides über `keys_text`/`label_text`.
+/// Ein Eintrag der Tastenkürzel-Tabelle. `default_keys` steht englisch ("Ctrl+Shift+S") und ist
+/// zugleich die Kennung; `keys` ist die wirksame Kombination nach den Änderungen des Nutzers
+/// ("" = keins). `label` ist ein Übersetzungsschlüssel.
 pub struct Shortcut {
-    pub keys: &'static str,
+    pub default_keys: &'static str,
+    pub keys: String,
     pub label: &'static str,
-    ctrl: bool,
-    shift: bool,
-    alt: bool,
-    key: Key,
+    combo: Option<Combo>,
     editor_only: bool,
     /// Nur in der Tabellenansicht.
-    table_only: bool,
+    pub table_only: bool,
+    /// Kürzel der Zwischenablage: nur zur Anzeige, nicht änderbar, feuert nie.
+    pub fixed: bool,
     action: fn() -> Action,
 }
 
 impl Shortcut {
-    /// Tastenkürzel in der Schreibweise der eingestellten Sprache.
+    fn new(default_keys: &'static str, label: &'static str, editor_only: bool, table_only: bool, fixed: bool, action: fn() -> Action) -> Shortcut {
+        let keys = if fixed {
+            default_keys.to_string()
+        } else if table_only {
+            keymap::effective_table(default_keys)
+        } else {
+            keymap::effective(default_keys)
+        };
+        let combo = keymap::parse(&keys);
+        Shortcut { default_keys, keys, label, combo, editor_only, table_only, fixed, action }
+    }
+
+    /// Kennung für Einstellungen und Konflikte, siehe `keymap::id`.
+    pub fn id(&self) -> String {
+        keymap::id(self.default_keys, self.table_only)
+    }
+
+    /// Wirksames Tastenkürzel in der Schreibweise der eingestellten Sprache.
     pub fn keys_text(&self) -> String {
-        crate::i18n::keys(self.keys)
+        crate::i18n::keys(&self.keys)
     }
 
     /// Beschreibung in der eingestellten Sprache.
@@ -200,26 +219,25 @@ impl Shortcut {
     }
 }
 
+/// Allgemeines Kürzel: Standardkombination, Beschreibung, nur im Schreibfeld?, Befehl.
 macro_rules! sc {
-    ($keys:expr, $label:expr, $c:expr, $s:expr, $a:expr, $key:ident, $ed:expr, $act:expr) => {
-        Shortcut { keys: $keys, label: $label, ctrl: $c, shift: $s, alt: $a, key: Key::$key, editor_only: $ed, table_only: false, action: || $act }
+    ($keys:expr, $label:expr, $ed:expr, $act:expr) => {
+        Shortcut::new($keys, $label, $ed, false, false, || $act)
     };
 }
 
 /// Kürzel, die nur in der Tabellenansicht gelten.
 macro_rules! sct {
-    ($keys:expr, $label:expr, $s:expr, $key:ident, $cmd:ident) => {
-        Shortcut {
-            keys: $keys,
-            label: $label,
-            ctrl: true,
-            shift: $s,
-            alt: false,
-            key: Key::$key,
-            editor_only: false,
-            table_only: true,
-            action: || Action::Table(TableCmd::$cmd),
-        }
+    ($keys:expr, $label:expr, $cmd:ident) => {
+        Shortcut::new($keys, $label, false, true, false, || Action::Table(TableCmd::$cmd))
+    };
+}
+
+/// Feste Anzeigezeile für Kürzel der Zwischenablage; egui meldet sie als Ereignis, nicht als Taste.
+/// Der Befehl ist nur ein Platzhalter: Feste Einträge feuern nie.
+macro_rules! scf {
+    ($keys:expr, $label:expr) => {
+        Shortcut::new($keys, $label, false, false, true, || Action::Cmd(Cmd::Copy))
     };
 }
 
@@ -255,60 +273,66 @@ const VIEW_STRIP_H: f32 = 26.0;
 pub fn shortcuts() -> Vec<Shortcut> {
     use Action as A;
     vec![
-        sc!("Ctrl+N", "menu.new", true, false, false, N, false, A::New),
-        sc!("Ctrl+O", "tool.open", true, false, false, O, false, A::Open),
-        sc!("Ctrl+S", "menu.save", true, false, false, S, false, A::Save),
-        sc!("Ctrl+Alt+S", "shortcut.save_as", true, false, true, S, false, A::SaveAs),
-        sc!("Ctrl+Shift+S", "menu.save_all", true, true, false, S, false, A::SaveAll),
-        sc!("Ctrl+W", "menu.close", true, false, false, W, false, A::Close),
-        sc!("Ctrl+Shift+T", "reopen.menu", true, true, false, T, false, A::ReopenClosed),
-        sc!("Ctrl+Shift+W", "menu.close_all", true, true, false, W, false, A::CloseAll),
-        sc!("Ctrl+P", "tool.print", true, false, false, P, false, A::Print),
-        sc!("Ctrl+Tab", "menu.next_tab", true, false, false, Tab, false, A::NextTab),
-        sc!("Ctrl+Shift+Tab", "menu.prev_tab", true, true, false, Tab, false, A::PrevTab),
-        sc!("Ctrl+Z", "menu.undo", true, false, false, Z, true, A::Cmd(Cmd::Undo)),
-        sc!("Ctrl+Y", "menu.redo", true, false, false, Y, true, A::Cmd(Cmd::Redo)),
-        sc!("Ctrl+Shift+Z", "menu.redo", true, true, false, Z, true, A::Cmd(Cmd::Redo)),
-        sc!("Ctrl+A", "menu.select_all", true, false, false, A, true, A::Cmd(Cmd::SelectAll)),
-        sc!("Ctrl+D", "menu.dup_line", true, false, false, D, true, A::Cmd(Cmd::DuplicateLines)),
-        sc!("Ctrl+L", "menu.del_line", true, false, false, L, true, A::Cmd(Cmd::DeleteLines)),
-        sc!("Ctrl+J", "menu.join_lines", true, false, false, J, true, A::Cmd(Cmd::JoinLines)),
-        sc!("Ctrl+Shift+Up", "menu.line_up", true, true, false, ArrowUp, true, A::Cmd(Cmd::MoveLinesUp)),
-        sc!("Ctrl+Shift+Down", "menu.line_down", true, true, false, ArrowDown, true, A::Cmd(Cmd::MoveLinesDown)),
-        sc!("Ctrl+U", "menu.lower", true, false, false, U, true, A::Cmd(Cmd::Case(CaseKind::Lower))),
-        sc!("Ctrl+Shift+U", "menu.upper", true, true, false, U, true, A::Cmd(Cmd::Case(CaseKind::Upper))),
-        sc!("Ctrl+Q", "menu.toggle_comment", true, false, false, Q, true, A::Cmd(Cmd::Comment(None))),
-        sc!("Ctrl+K", "menu.comment_line", true, false, false, K, true, A::Cmd(Cmd::Comment(Some(true)))),
-        sc!("Ctrl+Shift+K", "menu.uncomment", true, true, false, K, true, A::Cmd(Cmd::Comment(Some(false)))),
-        sc!("Ctrl+Shift+Q", "menu.block_comment", true, true, false, Q, true, A::Cmd(Cmd::BlockComment)),
-        sc!("Ctrl+Space", "menu.autocomplete", true, false, false, Space, true, A::Autocomplete),
-        sc!("Alt+C", "shortcut.column_editor", false, false, true, C, true, A::ColumnEditor),
-        sc!("Ctrl+F", "tool.find", true, false, false, F, false, A::ShowFind(FindTab::Find)),
-        sc!("Ctrl+H", "tool.replace", true, false, false, H, false, A::ShowFind(FindTab::Replace)),
-        sc!("Ctrl+Shift+F", "shortcut.find_in_files", true, true, false, F, false, A::ShowFind(FindTab::Files)),
-        sc!("Ctrl+M", "shortcut.mark", true, false, false, M, false, A::ShowFind(FindTab::Mark)),
-        sc!("F3", "menu.find_next", false, false, false, F3, false, A::FindNext),
-        sc!("Shift+F3", "menu.find_prev", false, true, false, F3, false, A::FindPrev),
-        sc!("Ctrl+F3", "menu.find_selected", true, false, false, F3, false, A::FindSelectedNext),
-        sc!("Ctrl+G", "shortcut.goto", true, false, false, G, false, A::GoToDialog),
-        sc!("Ctrl+B", "menu.match_brace", true, false, false, B, true, A::MatchBrace),
-        sc!("Ctrl+F2", "shortcut.bm_toggle", true, false, false, F2, false, A::BookmarkToggle),
-        sc!("F2", "shortcut.bm_next", false, false, false, F2, false, A::BookmarkNext),
-        sc!("Shift+F2", "shortcut.bm_prev", false, true, false, F2, false, A::BookmarkPrev),
-        sc!("F11", "menu.fullscreen", false, false, false, F11, false, A::ToggleFullscreen),
-        sc!("Alt+0", "menu.fold_all", false, false, true, Num0, false, A::FoldAll),
-        sc!("Alt+Shift+0", "menu.unfold_all", false, true, true, Num0, false, A::UnfoldAll),
-        sc!("Ctrl+Alt+F", "shortcut.fold_current", true, false, true, F, false, A::FoldCurrent),
-        sc!("Ctrl+Plus", "menu.zoom_in", true, false, false, Plus, false, A::ZoomIn),
-        sc!("Ctrl+=", "menu.zoom_in", true, false, false, Equals, false, A::ZoomIn),
-        sc!("Ctrl+Minus", "menu.zoom_out", true, false, false, Minus, false, A::ZoomOut),
-        sc!("Ctrl+0", "menu.zoom_reset", true, false, false, Num0, false, A::ZoomReset),
-        sct!("Ctrl+Enter", "table.row_below", false, Enter, RowBelow),
-        sct!("Ctrl+Shift+Del", "table.delete_rows", true, Delete, DeleteRows),
-        sct!("Ctrl+Shift+L", "table.show_filter", true, L, ShowFilter),
-        sct!("Ctrl+D", "table.fill_down", false, D, FillDown),
+        sc!("Ctrl+N", "menu.new", false, A::New),
+        sc!("Ctrl+O", "tool.open", false, A::Open),
+        sc!("Ctrl+S", "menu.save", false, A::Save),
+        sc!("Ctrl+Alt+S", "shortcut.save_as", false, A::SaveAs),
+        sc!("Ctrl+Shift+S", "menu.save_all", false, A::SaveAll),
+        sc!("Ctrl+W", "menu.close", false, A::Close),
+        sc!("Ctrl+Shift+T", "reopen.menu", false, A::ReopenClosed),
+        sc!("Ctrl+Shift+W", "menu.close_all", false, A::CloseAll),
+        sc!("Ctrl+P", "tool.print", false, A::Print),
+        sc!("Ctrl+Tab", "menu.next_tab", false, A::NextTab),
+        sc!("Ctrl+Shift+Tab", "menu.prev_tab", false, A::PrevTab),
+        sc!("Ctrl+Z", "menu.undo", true, A::Cmd(Cmd::Undo)),
+        sc!("Ctrl+Y", "menu.redo", true, A::Cmd(Cmd::Redo)),
+        sc!("Ctrl+Shift+Z", "menu.redo", true, A::Cmd(Cmd::Redo)),
+        sc!("Ctrl+A", "menu.select_all", true, A::Cmd(Cmd::SelectAll)),
+        sc!("Ctrl+D", "menu.dup_line", true, A::Cmd(Cmd::DuplicateLines)),
+        sc!("Ctrl+L", "menu.del_line", true, A::Cmd(Cmd::DeleteLines)),
+        sc!("Ctrl+J", "menu.join_lines", true, A::Cmd(Cmd::JoinLines)),
+        sc!("Ctrl+Shift+Up", "menu.line_up", true, A::Cmd(Cmd::MoveLinesUp)),
+        sc!("Ctrl+Shift+Down", "menu.line_down", true, A::Cmd(Cmd::MoveLinesDown)),
+        sc!("Ctrl+U", "menu.lower", true, A::Cmd(Cmd::Case(CaseKind::Lower))),
+        sc!("Ctrl+Shift+U", "menu.upper", true, A::Cmd(Cmd::Case(CaseKind::Upper))),
+        sc!("Ctrl+Q", "menu.toggle_comment", true, A::Cmd(Cmd::Comment(None))),
+        sc!("Ctrl+K", "menu.comment_line", true, A::Cmd(Cmd::Comment(Some(true)))),
+        sc!("Ctrl+Shift+K", "menu.uncomment", true, A::Cmd(Cmd::Comment(Some(false)))),
+        sc!("Ctrl+Shift+Q", "menu.block_comment", true, A::Cmd(Cmd::BlockComment)),
+        sc!("Ctrl+Space", "menu.autocomplete", true, A::Autocomplete),
+        sc!("Alt+C", "shortcut.column_editor", true, A::ColumnEditor),
+        sc!("Ctrl+F", "tool.find", false, A::ShowFind(FindTab::Find)),
+        sc!("Ctrl+H", "tool.replace", false, A::ShowFind(FindTab::Replace)),
+        sc!("Ctrl+Shift+F", "shortcut.find_in_files", false, A::ShowFind(FindTab::Files)),
+        sc!("Ctrl+M", "shortcut.mark", false, A::ShowFind(FindTab::Mark)),
+        sc!("F3", "menu.find_next", false, A::FindNext),
+        sc!("Shift+F3", "menu.find_prev", false, A::FindPrev),
+        sc!("Ctrl+F3", "menu.find_selected", false, A::FindSelectedNext),
+        sc!("Ctrl+G", "shortcut.goto", false, A::GoToDialog),
+        sc!("Ctrl+B", "menu.match_brace", true, A::MatchBrace),
+        sc!("Ctrl+F2", "shortcut.bm_toggle", false, A::BookmarkToggle),
+        sc!("F2", "shortcut.bm_next", false, A::BookmarkNext),
+        sc!("Shift+F2", "shortcut.bm_prev", false, A::BookmarkPrev),
+        sc!("F11", "menu.fullscreen", false, A::ToggleFullscreen),
+        sc!("Alt+0", "menu.fold_all", false, A::FoldAll),
+        sc!("Alt+Shift+0", "menu.unfold_all", false, A::UnfoldAll),
+        sc!("Ctrl+Alt+F", "shortcut.fold_current", false, A::FoldCurrent),
+        sc!("Ctrl+Plus", "menu.zoom_in", false, A::ZoomIn),
+        sc!("Ctrl+=", "menu.zoom_in", false, A::ZoomIn),
+        sc!("Ctrl+Minus", "menu.zoom_out", false, A::ZoomOut),
+        sc!("Ctrl+0", "menu.zoom_reset", false, A::ZoomReset),
+        sct!("Ctrl+Enter", "table.row_below", RowBelow),
+        sct!("Ctrl+Shift+Del", "table.delete_rows", DeleteRows),
+        sct!("Ctrl+Shift+L", "table.show_filter", ShowFilter),
+        sct!("Ctrl+D", "table.fill_down", FillDown),
         // Kommt als „Kopieren“ an und wird in der Tabelle behandelt; hier nur für die Kürzelliste.
-        sct!("Ctrl+Shift+C", "table.copy_with_header", true, C, CopyWithHeader),
+        Shortcut::new("Ctrl+Shift+C", "table.copy_with_header", false, true, true, || Action::Table(TableCmd::CopyWithHeader)),
+        scf!("Ctrl+X", "menu.cut"),
+        scf!("Ctrl+C", "menu.copy"),
+        scf!("Ctrl+V", "menu.paste"),
+        scf!("Shift+Del", "menu.cut"),
+        scf!("Ctrl+Ins", "menu.copy"),
+        scf!("Shift+Ins", "menu.paste"),
     ]
 }
 
@@ -335,10 +359,12 @@ fn mi(ui: &mut Ui, pending: &mut Vec<Action>, label: &str, keys: &str, action: A
     mi_en(ui, pending, label, keys, true, action);
 }
 
+/// `keys` ist die Standardkombination; angezeigt wird die wirksame (`keymap::effective`).
 fn mi_en(ui: &mut Ui, pending: &mut Vec<Action>, label: &str, keys: &str, enabled: bool, action: Action) {
     let mut b = Button::new(label);
+    let keys = keymap::effective(keys);
     if !keys.is_empty() {
-        b = b.shortcut_text(crate::i18n::keys(keys));
+        b = b.shortcut_text(crate::i18n::keys(&keys));
     }
     if ui.add_enabled(enabled, b).clicked() {
         pending.push(action);
@@ -349,8 +375,9 @@ fn mi_en(ui: &mut Ui, pending: &mut Vec<Action>, label: &str, keys: &str, enable
 fn check(ui: &mut Ui, pending: &mut Vec<Action>, label: &str, on: bool, keys: &str, action: Action) {
     // Eingeschaltetes ist farbig hinterlegt, so bleiben alle Einträge bündig.
     let mut b = Button::new(label).selected(on);
+    let keys = keymap::effective(keys);
     if !keys.is_empty() {
-        b = b.shortcut_text(crate::i18n::keys(keys));
+        b = b.shortcut_text(crate::i18n::keys(&keys));
     }
     if ui.add(b).clicked() {
         pending.push(action);
@@ -448,13 +475,19 @@ impl App {
     }
 
     pub fn handle_shortcuts(&mut self, ctx: &Context) {
+        // Das Kürzelfenster nimmt gerade eine Kombination auf: Die Tasten gehören ihm allein.
+        if matches!(&self.dialog, Some(crate::app::Dialog::Shortcuts(k)) if k.recording.is_some()) {
+            self.record_shortcut(ctx);
+            return;
+        }
         // Nur der Rest der Tasten bleibt für das Schreibfeld übrig.
         let editor_focus = self.editor_focused;
         let table_focus = self.table_focused;
         // Tabellenkürzel nur, wenn die Tastatur bei der Tabelle ist (nicht in Such- oder Filterfeld).
         let table_keys = self.cur_view().table.is_some() && (table_focus || !ctx.wants_keyboard_input());
         let table_editing = self.cur_view().table.as_ref().is_some_and(|t| t.editing.is_some());
-        let table = shortcuts();
+        let table: Vec<Shortcut> = shortcuts().into_iter().filter(|s| !s.fixed && s.combo.is_some()).collect();
+        let applies = |s: &Shortcut| (!s.editor_only || editor_focus) && (!s.table_only || table_keys);
         ctx.input_mut(|i| {
             let mut fired = Vec::new();
             let mods = i.modifiers;
@@ -462,20 +495,18 @@ impl App {
                 // Unter Windows kommt Strg+Umschalt+Entf als „Ausschneiden“ an (Umschalt+Entf),
                 // genau wie Strg+Umschalt+X; nur der Tastaturzustand verrät, dass es Entf war.
                 // In der Zellbearbeitung gehört Ausschneiden dem Eingabefeld.
-                if matches!(e, egui::Event::Cut) && table_keys && !table_editing && mods.ctrl && mods.shift && delete_held() {
-                    fired.push(Action::Table(TableCmd::DeleteRows));
-                    return false;
+                if matches!(e, egui::Event::Cut) && mods.ctrl && mods.shift && delete_held() {
+                    let ctrl_shift_del = Combo { ctrl: true, shift: true, alt: false, key: Key::Delete };
+                    let hit = table.iter().find(|s| s.combo == Some(ctrl_shift_del) && applies(s) && !(s.table_only && table_editing));
+                    if let Some(s) = hit {
+                        fired.push((s.action)());
+                        return false;
+                    }
                 }
                 if let egui::Event::Key { key, pressed: true, modifiers, .. } = e {
+                    let pressed = Combo { ctrl: modifiers.ctrl || modifiers.command, shift: modifiers.shift, alt: modifiers.alt, key: *key };
                     for s in &table {
-                        if s.key == *key
-                            && s.ctrl == (modifiers.ctrl || modifiers.command)
-                            && s.shift == modifiers.shift
-                            && s.alt == modifiers.alt
-                            && (!s.editor_only || editor_focus)
-                            && (!s.table_only || table_keys)
-                            && !(table_focus && crate::ui_table::claims_key(*key, *modifiers))
-                        {
+                        if s.combo == Some(pressed) && applies(s) && !(table_focus && crate::ui_table::claims_key(*key, *modifiers)) {
                             fired.push((s.action)());
                             return false;
                         }
@@ -485,6 +516,82 @@ impl App {
             });
             self.pending.extend(fired);
         });
+    }
+
+    /// Aufnahme im Kürzelfenster: nimmt alle Tastatureingaben dieses Bildes an sich, damit weder
+    /// Schreibfeld noch Tabelle darauf reagieren, und legt die erste brauchbare Kombination fest.
+    fn record_shortcut(&mut self, ctx: &Context) {
+        use crate::keymap::AssignError;
+        use egui::Event;
+        let (events, mods) = ctx.input_mut(|i| {
+            let all = std::mem::take(&mut i.events);
+            let (mine, rest) = all.into_iter().partition(|e| matches!(e, Event::Key { .. } | Event::Text(_) | Event::Copy | Event::Cut | Event::Paste(_)));
+            i.events = rest;
+            (mine, i.modifiers)
+        });
+        let ctrl = mods.ctrl || mods.command;
+        let events: Vec<Event> = events;
+        for e in events {
+            let Some(crate::app::Dialog::Shortcuts(k)) = &self.dialog else { return };
+            let Some(id) = k.recording.clone() else { return };
+            let reserved = |keys: &str| crate::t!("keys.reserved", keys = crate::i18n::keys(keys));
+            // Strg+Umschalt+Entf kommt unter Windows als „Ausschneiden“ an, siehe handle_shortcuts.
+            let combo = match e {
+                Event::Cut if ctrl && mods.shift && delete_held() => Some(Combo { ctrl: true, shift: true, alt: false, key: Key::Delete }),
+                Event::Key { key: Key::Escape, pressed: true, .. } => {
+                    self.keys_ui(|k| {
+                        k.recording = None;
+                        k.note = None;
+                    });
+                    return;
+                }
+                Event::Key { key, pressed: true, modifiers, .. } => match keymap::from_event(key, modifiers) {
+                    Some(c) => Some(c),
+                    None => {
+                        self.keys_ui(|k| k.note = Some(crate::t!("keys.need_modifier")));
+                        continue;
+                    }
+                },
+                Event::Cut => {
+                    let keys = if ctrl { if mods.shift { "Ctrl+Shift+X" } else { "Ctrl+X" } } else { "Shift+Del" };
+                    self.keys_ui(|k| k.note = Some(reserved(keys)));
+                    continue;
+                }
+                Event::Copy => {
+                    let keys = if mods.shift && ctrl { "Ctrl+Shift+C" } else { "Ctrl+C" };
+                    self.keys_ui(|k| k.note = Some(reserved(keys)));
+                    continue;
+                }
+                Event::Paste(_) => {
+                    let keys = if ctrl { if mods.shift { "Ctrl+Shift+V" } else { "Ctrl+V" } } else { "Shift+Ins" };
+                    self.keys_ui(|k| k.note = Some(reserved(keys)));
+                    continue;
+                }
+                _ => None,
+            };
+            let Some(c) = combo else { continue };
+            let keys = keymap::text(c);
+            match self.assign_shortcut(&id, &keys) {
+                Ok(()) | Err(AssignError::Fixed) => self.keys_ui(|k| {
+                    k.recording = None;
+                    k.note = None;
+                }),
+                Err(AssignError::Reserved) => self.keys_ui(|k| k.note = Some(reserved(&keys))),
+                Err(AssignError::NeedModifier) => self.keys_ui(|k| k.note = Some(crate::t!("keys.need_modifier"))),
+                Err(AssignError::Conflict(other)) => self.keys_ui(|k| {
+                    k.recording = None;
+                    k.note = None;
+                    k.conflict = Some(keymap::Conflict { id: id.clone(), keys: keys.clone(), other });
+                }),
+            }
+        }
+    }
+
+    /// Zustand des offenen Kürzelfensters ändern.
+    fn keys_ui(&mut self, f: impl FnOnce(&mut keymap::KeysUi)) {
+        if let Some(crate::app::Dialog::Shortcuts(k)) = &mut self.dialog {
+            f(k);
+        }
     }
 
     pub fn draw_main(&mut self, ctx: &Context) {
@@ -1401,7 +1508,11 @@ impl App {
             }
         };
         // Kurzinfo mit Tastenkürzel, z. B. "Neu (Strg+N)".
-        let with_keys = |key: &str, keys: &str| crate::t!("tool.with_keys", label = crate::i18n::tr(key), keys = crate::i18n::keys(keys));
+        // Gezeigt wird das wirksame Kürzel; ohne Kürzel nur die Beschreibung.
+        let with_keys = |key: &str, keys: &str| match keymap::effective(keys) {
+            k if k.is_empty() => crate::i18n::tr(key),
+            k => crate::t!("tool.with_keys", label = crate::i18n::tr(key), keys = crate::i18n::keys(&k)),
+        };
         ui.horizontal_centered(|ui| {
             tool(ui, Icon::New, &with_keys("menu.new", "Ctrl+N"), true, false, Action::New, p);
             tool(ui, Icon::Open, &with_keys("tool.open", "Ctrl+O"), true, false, Action::Open, p);
