@@ -4,6 +4,16 @@ use crate::theme::ThemeId;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Wann geänderte Dateien ohne Nachfrage gespeichert werden.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutoSave {
+    #[default]
+    Off,
+    AfterPause,
+    OnFocusLoss,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -27,6 +37,7 @@ pub struct Settings {
     pub large_file_mb: u64,
     pub suppress_2gb_warning: bool,
     pub auto_reload: bool,
+    pub autosave: AutoSave,
     /// Beim Start höchstens einmal am Tag bei GitHub nach einer neueren Version fragen.
     pub update_check: bool,
     /// Zeitpunkt der letzten Suche als Unix-Sekunden.
@@ -98,6 +109,7 @@ impl Default for Settings {
             large_file_mb: 256,
             suppress_2gb_warning: false,
             auto_reload: false,
+            autosave: AutoSave::Off,
             update_check: true,
             last_update_check: 0,
             print: PrintSettings::default(),
@@ -201,6 +213,15 @@ mod tests {
         std::fs::write(dir.join("settings.json"), b"kaputt").unwrap();
         assert_eq!(st.load_settings().theme, ThemeId::GlassLight, "neue Installationen starten in Glas");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn autosave_defaults_to_off_and_parses() {
+        assert_eq!(Settings::default().autosave, AutoSave::Off);
+        let s: Settings = serde_json::from_str(r#"{"autosave":"after_pause"}"#).unwrap();
+        assert_eq!(s.autosave, AutoSave::AfterPause);
+        let old: Settings = serde_json::from_str(r#"{"font_size":14}"#).unwrap();
+        assert_eq!(old.autosave, AutoSave::Off);
     }
 
     #[test]

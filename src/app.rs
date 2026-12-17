@@ -29,6 +29,8 @@ pub struct ClosedTab {
 }
 /// Abstand der automatischen Sicherung.
 pub const BACKUP_INTERVAL_MS: u64 = 5000;
+/// Tipp-Pause, nach der "nach einer Tipp-Pause" speichert.
+pub const AUTOSAVE_PAUSE: Duration = Duration::from_secs(2);
 
 /// Warnung vor riesigen Dateien: ab 2 GiB wird das Öffnen langsam und braucht viel Speicher.
 pub fn huge_warning_needed(size: u64) -> bool {
@@ -253,6 +255,7 @@ pub struct App {
     last_title: String,
     last_backup: Instant,
     last_watch: Instant,
+    window_focused: bool,
     session_dirty_probe: u64,
 }
 
@@ -307,6 +310,7 @@ impl App {
             last_title: String::new(),
             last_backup: Instant::now(),
             last_watch: Instant::now(),
+            window_focused: true,
             session_dirty_probe: 0,
             update_rx: None,
             update_found: None,
@@ -897,6 +901,38 @@ Leim;3;
         }
         self.add_recent(path);
         true
+    }
+
+    /// Speichert geänderte Dateien nach der Einstellung, still und ohne Dialog.
+    /// Überschreibt nie etwas, das sich auf der Festplatte geändert hat, und verliert keine Zeichen.
+    pub fn autosave_tick(&mut self, now: Instant, focus_lost: bool) {
+        use crate::settings::AutoSave;
+        let mode = self.settings.autosave;
+        if mode == AutoSave::Off || (mode == AutoSave::OnFocusLoss && !focus_lost) {
+            return;
+        }
+        let ids: Vec<DocId> = self.docs.keys().copied().collect();
+        for id in ids {
+            let d = &self.docs[&id];
+            let Some(path) = d.path.clone() else { continue };
+            if !d.is_modified() || d.read_only || d.monitor || d.autosave_skip_rev == Some(d.rev) {
+                continue;
+            }
+            if mode == AutoSave::AfterPause && now.saturating_duration_since(d.last_edit) < AUTOSAVE_PAUSE {
+                continue;
+            }
+            let rev = d.rev;
+            let (bytes, lossy) = fileio::encode(&d.full_text(), d.enc, d.eol);
+            let disk = mtime(&path);
+            let ok = !lossy && disk.is_some() && disk == d.disk_mtime && fileio::write_atomic(&path, &bytes).is_ok();
+            let d = self.docs.get_mut(&id).expect("oben geprüft");
+            if ok {
+                d.disk_mtime = mtime(&path);
+                d.mark_saved();
+            } else {
+                d.autosave_skip_rev = Some(rev);
+            }
+        }
     }
 
     pub fn save_doc(&mut self, id: DocId) -> bool {
@@ -1968,6 +2004,9 @@ Leim;3;
         self.poll_update();
         self.poll_print();
         self.run_pending(ctx);
+        let focused_now = ctx.input(|i| i.viewport().focused).unwrap_or(true);
+        self.autosave_tick(Instant::now(), self.window_focused && !focused_now);
+        self.window_focused = focused_now;
         if self.storage.is_some() {
             self.timers();
         }

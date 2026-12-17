@@ -2768,3 +2768,98 @@ fn format_invalid_json_moves_caret_and_keeps_text() {
     }
     assert_eq!(r.app.cur_view().sels.main().head, 19);
 }
+
+#[test]
+fn autosave_after_pause_writes_file_and_keeps_undo() {
+    let dir = temp_dir("autosave");
+    let f = dir.join("a.txt");
+    std::fs::write(&f, "alt").unwrap();
+    let mut r = Rig::new();
+    r.app.settings.autosave = crate::settings::AutoSave::AfterPause;
+    r.app.open_path(&f);
+    r.frames(2);
+    r.key(Key::End, Modifiers::CTRL);
+    r.typed("!");
+    r.app.autosave_tick(std::time::Instant::now(), false);
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "alt", "vor der Pause nicht");
+    r.app.autosave_tick(std::time::Instant::now() + std::time::Duration::from_secs(3), false);
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "alt!");
+    assert!(!r.app.cur_doc().is_modified());
+    r.key(Key::Z, Modifiers::CTRL);
+    assert_eq!(r.text(), "alt");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn autosave_on_focus_loss_only_then() {
+    let dir = temp_dir("autosave-focus");
+    let f = dir.join("a.txt");
+    std::fs::write(&f, "alt").unwrap();
+    let mut r = Rig::new();
+    r.app.settings.autosave = crate::settings::AutoSave::OnFocusLoss;
+    r.app.open_path(&f);
+    r.frames(2);
+    r.key(Key::End, Modifiers::CTRL);
+    r.typed("!");
+    let now = std::time::Instant::now();
+    r.app.autosave_tick(now + std::time::Duration::from_secs(3), false);
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "alt");
+    r.app.autosave_tick(now, true);
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "alt!");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn autosave_skips_untitled_read_only_and_off() {
+    let dir = temp_dir("autosave-skip");
+    let f = dir.join("a.txt");
+    std::fs::write(&f, "alt").unwrap();
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut r = Rig::new();
+    r.app.open_path(&f);
+    r.frames(2);
+    r.key(Key::End, Modifiers::CTRL);
+    r.typed("!");
+    r.app.autosave_tick(later, true);
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "alt", "Aus schreibt nie");
+    r.app.settings.autosave = crate::settings::AutoSave::AfterPause;
+    r.act(Action::ToggleReadOnly);
+    r.app.autosave_tick(later, true);
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "alt", "schreibgeschützt bleibt");
+    let mut u = Rig::new();
+    u.app.settings.autosave = crate::settings::AutoSave::AfterPause;
+    u.typed("x");
+    u.app.autosave_tick(later, true);
+    assert!(u.app.cur_doc().is_modified());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn autosave_never_overwrites_external_change_or_loses_characters() {
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let dir = temp_dir("autosave-safe");
+    let f = dir.join("a.txt");
+    std::fs::write(&f, "alt").unwrap();
+    let mut r = Rig::new();
+    r.app.settings.autosave = crate::settings::AutoSave::AfterPause;
+    r.app.open_path(&f);
+    r.frames(2);
+    r.key(Key::End, Modifiers::CTRL);
+    r.typed("!");
+    r.app.cur_doc_mut().disk_mtime = Some(std::time::UNIX_EPOCH);
+    r.app.autosave_tick(later, false);
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "alt");
+    assert!(r.app.dialog.is_none());
+
+    let g = dir.join("b.txt");
+    std::fs::write(&g, b"G\xF6\n").unwrap();
+    r.app.open_path(&g);
+    r.frames(2);
+    r.typed("日本");
+    r.app.autosave_tick(later, false);
+    assert_eq!(std::fs::read(&g).unwrap(), b"G\xF6\n");
+    assert!(r.app.dialog.is_none());
+    r.key(Key::S, Modifiers::CTRL);
+    assert!(matches!(r.app.dialog, Some(crate::app::Dialog::LossySave { .. })));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

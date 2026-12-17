@@ -24,3 +24,9 @@ xml_pretty = "XML schön einrücken"
 xml_compact = "XML kompakt"
 invalid_json = "Kein gültiges JSON (Zeile {line}, Spalte {col}):\n{error}"
 invalid_xml = "Kein gültiges XML (Zeile {line}, Spalte {col}):\n{error}"
+
+[autosave]
+label = "Automatisch speichern:"
+off = "Aus"
+pause = "Nach einer Tipp-Pause (2 s)"
+focus = "Beim Wechsel in ein anderes Fenster"

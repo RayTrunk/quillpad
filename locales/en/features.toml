@@ -24,3 +24,9 @@ xml_pretty = "Pretty-print XML"
 xml_compact = "Compact XML"
 invalid_json = "Not valid JSON (line {line}, column {col}):\n{error}"
 invalid_xml = "Not valid XML (line {line}, column {col}):\n{error}"
+
+[autosave]
+label = "Save automatically:"
+off = "Off"
+pause = "After a typing pause (2 s)"
+focus = "When switching to another window"

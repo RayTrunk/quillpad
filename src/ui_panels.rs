@@ -684,6 +684,20 @@ impl App {
                     });
                     ui.checkbox(&mut s.auto_reload, t!("prefs.auto_reload"));
                     ui.horizontal(|ui| {
+                        use crate::settings::AutoSave;
+                        ui.label(t!("autosave.label"));
+                        let name = |a: AutoSave| match a {
+                            AutoSave::Off => t!("autosave.off"),
+                            AutoSave::AfterPause => t!("autosave.pause"),
+                            AutoSave::OnFocusLoss => t!("autosave.focus"),
+                        };
+                        egui::ComboBox::from_id_salt("autosave").selected_text(name(s.autosave)).show_ui(ui, |ui| {
+                            for a in [AutoSave::Off, AutoSave::AfterPause, AutoSave::OnFocusLoss] {
+                                ui.selectable_value(&mut s.autosave, a, name(a));
+                            }
+                        });
+                    });
+                    ui.horizontal(|ui| {
                         ui.label(crate::t!("common.language"));
                         let system = crate::t!("common.language_system", name = crate::i18n::system_lang().native_name());
                         let current = s.language.map(|l| l.native_name().to_string()).unwrap_or_else(|| system.clone());

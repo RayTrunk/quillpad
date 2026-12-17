@@ -156,6 +156,8 @@ pub struct Document {
     pub hl: DocHl,
     pub disk_mtime: Option<SystemTime>,
     pub last_edit: Instant,
+    /// Stand, bei dem das automatische Speichern nicht schreiben durfte; erst eine neue Änderung hebt das auf.
+    pub autosave_skip_rev: Option<u64>,
     pub backup_rev: u64,
     pub backup_file: Option<String>,
 }
@@ -189,6 +191,7 @@ impl Document {
             hl: DocHl::new(None),
             disk_mtime: None,
             last_edit: Instant::now(),
+            autosave_skip_rev: None,
             backup_rev: 0,
             backup_file: None,
         }

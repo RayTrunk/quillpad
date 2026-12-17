@@ -24,3 +24,9 @@ xml_pretty = "Indenter le XML"
 xml_compact = "XML compact"
 invalid_json = "JSON non valide (ligne {line}, colonne {col}) :\n{error}"
 invalid_xml = "XML non valide (ligne {line}, colonne {col}) :\n{error}"
+
+[autosave]
+label = "Enregistrer automatiquement :"
+off = "Désactivé"
+pause = "Après une pause de frappe (2 s)"
+focus = "En passant à une autre fenêtre"
