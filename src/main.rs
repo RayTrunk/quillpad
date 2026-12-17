@@ -19,6 +19,7 @@ mod keymap;
 mod print;
 mod search;
 mod settings;
+mod spell;
 #[cfg(test)]
 mod tests;
 mod textops;

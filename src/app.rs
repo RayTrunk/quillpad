@@ -217,6 +217,8 @@ pub struct App {
     pub md_preview: Option<crate::ui_preview::Preview>,
     /// Laufender Vergleich zweier Dokumente (links Bereich 0, rechts Bereich 1).
     pub compare: Option<crate::diff::Compare>,
+    #[allow(dead_code)] // Task 9 prüft damit sichtbare Zeilen.
+    pub speller: crate::spell::Speller,
     pub metrics: Option<Metrics>,
     pub rebuild_metrics: bool,
     pub style_dirty: bool,
@@ -285,6 +287,7 @@ impl App {
         }
         crate::keymap::install(&settings.keys);
         egui_extras::install_image_loaders(&ctx);
+        let storage_dir = storage.as_ref().map(|s| s.dir.clone());
         let mut app = App {
             ctx,
             storage,
@@ -297,6 +300,7 @@ impl App {
             split_frac: 0.5,
             md_preview: None,
             compare: None,
+            speller: crate::spell::Speller::new(storage_dir),
             metrics: None,
             rebuild_metrics: false,
             style_dirty: true,
