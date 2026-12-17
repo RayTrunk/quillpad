@@ -276,13 +276,9 @@ fn xml_layout(input: &str, unit: Option<&str>, base: &str) -> Result<String, For
     Ok(out)
 }
 
-pub fn xml_pretty(input: &str, unit: &str) -> Result<String, FormatError> {
-    xml_pretty_at(input, unit, "")
-}
-
-/// Wie `xml_pretty` für eine Auswahl, die mit der Einrückung `base` beginnt: jede neue Zeile
-/// bekommt `base` vorangestellt, mehrzeiliger Inhalt bleibt unverändert.
-pub fn xml_pretty_at(input: &str, unit: &str, base: &str) -> Result<String, FormatError> {
+/// XML schön einrücken. `base`: Einrückung, mit der die Auswahl beginnt; jede neue Zeile bekommt
+/// sie vorangestellt, mehrzeiliger Inhalt (CDATA, Kommentar, Text) bleibt unverändert.
+pub fn xml_pretty(input: &str, unit: &str, base: &str) -> Result<String, FormatError> {
     xml_layout(input, Some(unit), base)
 }
 
@@ -302,6 +298,11 @@ pub fn indent_following_lines(s: &str, base: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Ganze Dokumente: ohne Grundeinrückung.
+    fn xml_pretty(input: &str, unit: &str) -> Result<String, FormatError> {
+        super::xml_pretty(input, unit, "")
+    }
 
     const JSON: &str = r#"{"b":1,"a":[true,null,1.50e3,{}],"s":"\u00e9","e":[]}"#;
     const PRETTY: &str = "{\n  \"b\": 1,\n  \"a\": [\n    true,\n    null,\n    1.50e3,\n    {}\n  ],\n  \"s\": \"\\u00e9\",\n  \"e\": []\n}";

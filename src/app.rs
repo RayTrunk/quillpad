@@ -1859,7 +1859,7 @@ Leim;3;
             let r = match kind {
                 K::JsonPretty => f::json_pretty(text, &unit),
                 K::JsonCompact => f::json_compact(text),
-                K::XmlPretty => f::xml_pretty_at(text, &unit, &base),
+                K::XmlPretty => f::xml_pretty(text, &unit, &base),
                 K::XmlCompact => f::xml_compact(text),
             };
             match r {
