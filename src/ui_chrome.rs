@@ -761,16 +761,21 @@ impl App {
             }
             return;
         }
-        if crate::spell::spell_enabled(doc) {
+        let spell_on = crate::spell::spell_enabled(doc);
+        let (checked, rev) = (view.last_lines.clone(), doc.rev);
+        if spell_on {
             let code = crate::spell::doc_code(doc);
-            let lines = view.last_lines.clone();
-            if !self.speller.check_visible(doc, &code, lines, std::time::Duration::from_millis(4)) {
+            if !self.speller.check_visible(doc, &code, checked.clone(), std::time::Duration::from_millis(4)) {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
             }
             decor.0.squiggles = self.speller.marks(doc.id);
         }
         let (out, resp) = editor::show(&mut child, doc, view, &self.settings.ed, metrics, &pal, &decor.0);
         view.last_lines = out.lines.clone();
+        // Die Wellenlinien galten Zeilen und Text vor diesem Bild; hat sich beides geändert, gleich nachprüfen.
+        if spell_on && (out.lines != checked || doc.rev != rev) {
+            ui.ctx().request_repaint();
+        }
         // Die Markierungen galten den vorher geschätzten Zeilen; weicht das Bild ab, gleich nachzeichnen.
         // Leeres Bild (keine Höhe): nichts nachzuzeichnen, sonst liefe das jedes Bild weiter.
         let off = |l: &std::ops::Range<usize>| !(l.start <= out.lines.start && out.lines.end <= l.end);

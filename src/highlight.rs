@@ -331,6 +331,11 @@ impl DocHl {
         self.cache.retain(|l, _| *l < line);
     }
 
+    /// Ob `ensure` Abschnitte liefert: CSV-Färbung oder eine bekannte Sprache.
+    pub fn has_syntax(&self) -> bool {
+        self.csv.is_some() || self.language.as_deref().is_some_and(|l| engine().find(l).is_some())
+    }
+
     pub fn spans(&self, line: usize) -> Option<Arc<Vec<Span>>> {
         self.cache.get(&line).cloned()
     }
@@ -491,10 +496,14 @@ pub fn csv_line_spans(
     (spans, col, q)
 }
 
-/// Die Bereiche `comment` und `string`, deren Unterbereiche als Fließtext gelten.
-fn prose_scopes() -> &'static [Scope; 2] {
-    static S: OnceLock<[Scope; 2]> = OnceLock::new();
-    S.get_or_init(|| [Scope::new("comment").expect("gültig"), Scope::new("string").expect("gültig")])
+/// Die Bereiche `comment` und `string`, deren Unterbereiche als Fließtext gelten, dann
+/// Escape-Folgen und Platzhalter, die darin trotzdem kein Fließtext sind.
+fn prose_scopes() -> &'static [Scope; 4] {
+    static S: OnceLock<[Scope; 4]> = OnceLock::new();
+    S.get_or_init(|| {
+        ["comment", "string", "constant.character.escape", "constant.other.placeholder"]
+            .map(|s| Scope::new(s).expect("gültig"))
+    })
 }
 
 /// Eine Zeile parsen und einfärben. Der Zustand wandert zur nächsten Zeile weiter.
@@ -517,7 +526,7 @@ fn highlight_line(
     // Bereichsstapel mit, um Kommentare und Zeichenketten zu erkennen. Leere Stücke lässt
     // nur der erste aus, ihre Ops wendet der zweite trotzdem an.
     let mut stack = hs.path.clone();
-    let [comment, string] = *prose_scopes();
+    let [comment, string, escape, placeholder] = *prose_scopes();
     let mut ranges = ScopeRangeIterator::new(&ops, &s);
     for (style, piece, range) in RangedHighlightIterator::new(hs, &ops, &s, highlighter) {
         for (r, op) in ranges.by_ref() {
@@ -532,7 +541,9 @@ fn highlight_line(
         }
         let color = Color32::from_rgb(style.foreground.r, style.foreground.g, style.foreground.b);
         let bold = style.font_style.contains(FontStyle::BOLD);
-        let prose = stack.as_slice().iter().any(|sc| comment.is_prefix_of(*sc) || string.is_prefix_of(*sc));
+        let scopes = stack.as_slice();
+        let prose = scopes.iter().any(|sc| comment.is_prefix_of(*sc) || string.is_prefix_of(*sc))
+            && !scopes.iter().any(|sc| escape.is_prefix_of(*sc) || placeholder.is_prefix_of(*sc));
         match spans.last_mut() {
             Some(l) if l.color == color && l.bold == bold && l.prose == prose => l.chars += n,
             _ => spans.push(Span { chars: n, color, bold, prose }),

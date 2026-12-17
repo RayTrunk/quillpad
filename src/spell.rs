@@ -229,6 +229,8 @@ impl Speller {
         self.apply_personal(&mut arc);
         self.slots.insert(code.to_string(), Slot::Ready(arc));
         self.caches.remove(code);
+        // Ein ersetztes Wörterbuch macht die Zeilencaches ungültig.
+        self.epoch += 1;
     }
 
     fn apply_personal(&self, d: &mut Arc<Dictionary>) {
@@ -383,6 +385,11 @@ impl Speller {
     pub fn check_visible(&mut self, d: &Document, code: &str, lines: Range<usize>, budget: Duration) -> bool {
         let t0 = Instant::now();
         let ready = self.ready(code);
+        if !ready && matches!(self.slots.get(code), Some(Slot::Failed)) {
+            // Ein Wörterbuch, das sich nicht laden lässt, beanstandet nichts und ist fertig.
+            self.lines.remove(&d.id);
+            return true;
+        }
         let epoch = self.epoch;
         let mut cache = self
             .lines
@@ -392,7 +399,8 @@ impl Speller {
         if cache.lines.len() > LINE_CACHE_LIMIT {
             cache.lines.clear();
         }
-        let whole = matches!(d.hl.language.as_deref(), None | Some("Markdown"));
+        // Ohne Färbung nach Sprache (keine, Markdown oder unbekannt) zählt die ganze Zeile.
+        let whole = d.hl.language.as_deref() == Some("Markdown") || !d.hl.has_syntax();
         let total = d.lines();
         let mut done = true;
         let mut marks = Vec::new();
@@ -441,6 +449,11 @@ impl Speller {
         }
         self.lines.insert(d.id, cache);
         done
+    }
+
+    /// Vergisst den Zeilencache eines geschlossenen Dokuments.
+    pub fn forget(&mut self, doc: DocId) {
+        self.lines.remove(&doc);
     }
 
     /// Fehlerstellen der zuletzt mit `check_visible` geprüften Zeilen (absolute Zeichenindizes).
@@ -645,6 +658,51 @@ mod tests {
         s.ignore("Wellt");
         assert!(s.check_visible(&d, "xx-TEST", 0..1, Duration::from_secs(1)));
         assert!(s.marks(d.id).is_empty());
+    }
+
+    #[test]
+    fn failed_dictionary_is_done_and_flags_nothing() {
+        let mut s = Speller::new(None);
+        let d = plain_doc("Hallo Wellt");
+        for _ in 0..3 {
+            assert!(s.check_visible(&d, "zz-ZZ", 0..1, Duration::from_secs(1)));
+        }
+        assert!(s.marks(d.id).is_empty());
+    }
+
+    #[test]
+    fn unknown_syntax_checks_the_whole_line() {
+        let mut s = tiny();
+        let mut d = plain_doc("Hallo Wellt");
+        d.hl.set_language(Some("Gibt es nicht".into()));
+        d.spell = Some(true);
+        assert!(d.hl.ensure(&d.text, 0, 1, Duration::from_secs(1)));
+        assert!(s.check_visible(&d, "xx-TEST", 0..1, Duration::from_secs(1)));
+        assert_eq!(s.marks(d.id), vec![(6, 11)]);
+    }
+
+    #[test]
+    fn escapes_in_strings_are_not_glued_to_words() {
+        let mut s = Speller::new(None);
+        s.insert_dictionary("xx-TEST", spellbook::Dictionary::new(AFF, "2\nZeile\nneue\n").unwrap());
+        let mut d = plain_doc("let s = \"Zeile\\nneue\";\n");
+        d.hl.set_language(Some("Rust".into()));
+        assert!(d.hl.ensure(&d.text, 0, 1, Duration::from_secs(5)));
+        assert!(s.check_visible(&d, "xx-TEST", 0..1, Duration::from_secs(1)));
+        assert!(s.marks(d.id).is_empty(), "{:?}", s.marks(d.id));
+    }
+
+    #[test]
+    fn replacing_a_dictionary_and_closing_reset_the_line_cache() {
+        let mut s = tiny();
+        let d = plain_doc("Hallo Wellt");
+        assert!(s.check_visible(&d, "xx-TEST", 0..1, Duration::from_secs(1)));
+        assert_eq!(s.marks(d.id), vec![(6, 11)]);
+        s.insert_dictionary("xx-TEST", spellbook::Dictionary::new(AFF, "2\nHallo\nWellt\n").unwrap());
+        assert!(s.check_visible(&d, "xx-TEST", 0..1, Duration::from_secs(1)));
+        assert!(s.marks(d.id).is_empty());
+        s.forget(d.id);
+        assert!(s.lines.is_empty());
     }
 
     #[test]

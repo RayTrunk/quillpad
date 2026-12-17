@@ -3417,3 +3417,51 @@ fn spell_settings_survive_the_session() {
     assert_eq!((old.spell, old.spell_lang), (None, None));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn spell_check_redraws_a_fresh_view_without_input() {
+    let mut r = Rig::new();
+    tiny_speller(&mut r);
+    r.set_text("Hallo Wellt");
+    r.frames(3);
+    // Ein frisches Bild ohne Eingabe; liefert die angeforderte Wartezeit bis zum nächsten.
+    let fresh = |r: &mut Rig| {
+        let (id, rev) = (r.app.cur_id(), r.app.cur_doc().rev);
+        let pane = r.app.active_pane;
+        let a = r.app.panes[pane].active;
+        r.app.panes[pane].tabs[a] = crate::editor::View::new(id, rev);
+        r.time += 1.0 / 60.0;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 650.0))),
+            time: Some(r.time),
+            ..Default::default()
+        };
+        r.run_input(input).viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    };
+    r.app.cur_doc_mut().spell = Some(false);
+    r.frames(3);
+    assert!(fresh(&mut r) > std::time::Duration::ZERO, "ohne Prüfung kein sofortiges Bild");
+    r.app.cur_doc_mut().spell = Some(true);
+    r.frames(3);
+    r.app.speller.forget(r.app.cur_id());
+    // Das erste Bild der neuen Ansicht prüft noch nichts (keine Zeilen vom Bild davor) …
+    assert_eq!(fresh(&mut r), std::time::Duration::ZERO, "… fordert aber gleich das nächste an");
+    assert!(r.app.speller.marks(r.app.cur_id()).is_empty());
+    r.frames(1);
+    assert_eq!(r.app.speller.marks(r.app.cur_id()), vec![(6, 11)]);
+}
+
+#[test]
+fn closing_a_doc_drops_its_spell_cache() {
+    let mut r = Rig::new();
+    tiny_speller(&mut r);
+    r.set_text("Hallo Wellt");
+    r.frames(2);
+    let id = r.app.cur_id();
+    assert!(!r.app.speller.marks(id).is_empty());
+    r.app.cur_doc_mut().mark_saved();
+    r.act(Action::New);
+    r.act(Action::CloseTab(0, 0));
+    assert!(!r.app.docs.contains_key(&id), "Dokument geschlossen");
+    assert!(r.app.speller.marks(id).is_empty());
+}

@@ -897,6 +897,7 @@ Leim;3;
             self.panes[pane].active = 0;
             if !self.panes.iter().any(|p| p.tabs.iter().any(|v| v.doc == old)) {
                 self.docs.remove(&old);
+                self.speller.forget(old);
             }
         }
     }
@@ -1049,6 +1050,7 @@ Leim;3;
                 self.closed.drain(..extra);
             }
             self.docs.remove(&id);
+            self.speller.forget(id);
         }
         if self.panes[1].tabs.is_empty() {
             self.active_pane = 0;
