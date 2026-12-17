@@ -18,3 +18,7 @@ The "Open" and "Save" dialogs need xdg-desktop-portal or zenity.
 The ready-made program needs glibc 2.39 or newer, for example
 Ubuntu 24.04, Debian 13, Fedora 40 or newer. On older systems, build it yourself
 in the app folder (install Rust from rustup.rs first):  cargo build --release
+
+Spelling dictionaries: Quillpad has dictionaries for German, English and French built in.
+Their licences and origin are in the folder dictionaries/ of the archive (one subfolder per
+language); install.sh also copies them to ~/.local/share/doc/quillpad/dictionaries.

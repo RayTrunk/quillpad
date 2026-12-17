@@ -18,3 +18,8 @@ Für die Dialoge "Öffnen" und "Speichern" braucht es xdg-desktop-portal oder ze
 Die fertige Datei braucht glibc 2.39 oder neuer, also zum Beispiel
 Ubuntu 24.04, Debian 13, Fedora 40 oder neuer. Auf älteren Systemen
 im Ordner app selbst bauen (dazu Rust von rustup.rs installieren):  cargo build --release
+
+Wörterbücher für die Rechtschreibprüfung: Quillpad bringt Wörterbücher für Deutsch, Englisch
+und Französisch mit. Ihre Lizenzen und Herkunft stehen im Ordner dictionaries/ des Archivs
+(ein Unterordner je Sprache); install.sh legt sie zusätzlich nach
+~/.local/share/doc/quillpad/dictionaries.

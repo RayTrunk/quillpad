@@ -18,3 +18,8 @@ Les boîtes de dialogue « Ouvrir » et « Enregistrer » nécessitent xdg-deskt
 Le programme fourni nécessite glibc 2.39 ou plus récent, par exemple
 Ubuntu 24.04, Debian 13, Fedora 40 ou plus récent. Sur les systèmes plus anciens, compilez-le
 vous-même dans le dossier app (installez d'abord Rust depuis rustup.rs) :  cargo build --release
+
+Dictionnaires orthographiques : Quillpad intègre des dictionnaires allemand, anglais et français.
+Leurs licences et leur provenance se trouvent dans le dossier dictionaries/ de l'archive
+(un sous-dossier par langue) ; install.sh les copie aussi dans
+~/.local/share/doc/quillpad/dictionaries.
