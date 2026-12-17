@@ -921,6 +921,10 @@ Leim;3;
             if mode == AutoSave::AfterPause && now.saturating_duration_since(d.last_edit) < AUTOSAVE_PAUSE {
                 continue;
             }
+            if matches!(self.dialog, Some(Dialog::ReloadAsk { doc } | Dialog::DeletedAsk { doc }) if doc == id) {
+                // Eine Änderung von außen ist gemeldet und noch nicht beantwortet.
+                continue;
+            }
             let rev = d.rev;
             let (bytes, lossy) = fileio::encode(&d.full_text(), d.enc, d.eol);
             let disk = mtime(&path);

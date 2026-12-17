@@ -2863,3 +2863,25 @@ fn autosave_never_overwrites_external_change_or_loses_characters() {
     assert!(matches!(r.app.dialog, Some(crate::app::Dialog::LossySave { .. })));
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn autosave_waits_while_external_change_prompt_is_open() {
+    for mode in [crate::settings::AutoSave::AfterPause, crate::settings::AutoSave::OnFocusLoss] {
+        let dir = temp_dir("autosave-ext");
+        let f = dir.join("a.txt");
+        std::fs::write(&f, "alt").unwrap();
+        let mut r = Rig::new();
+        r.app.settings.autosave = mode;
+        r.app.open_path(&f);
+        r.frames(2);
+        r.key(Key::End, Modifiers::CTRL);
+        r.typed("!");
+        std::fs::write(&f, "extern").unwrap();
+        r.app.cur_doc_mut().disk_mtime = Some(std::time::UNIX_EPOCH);
+        r.app.check_disk_changes();
+        assert!(matches!(r.app.dialog, Some(crate::app::Dialog::ReloadAsk { .. })));
+        r.app.autosave_tick(std::time::Instant::now() + std::time::Duration::from_secs(3), true);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "extern");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
