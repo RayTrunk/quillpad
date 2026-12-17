@@ -313,6 +313,18 @@ fn flat(ui: &mut Ui) {
     w.inactive.bg_stroke = Stroke::NONE;
 }
 
+/// Zwischenablage-Eintrag aus dem Kontextmenü der Tabelle als Befehl wie im Menü „Bearbeiten“.
+pub(crate) fn clip_action(c: crate::ui_table::ClipCmd) -> Action {
+    use crate::ui_table::ClipCmd as C;
+    match c {
+        C::Cut => Action::Cmd(Cmd::Cut),
+        C::Copy => Action::Cmd(Cmd::Copy),
+        C::Paste => Action::Paste,
+        C::Delete => Action::Cmd(Cmd::DeleteSelection),
+        C::SelectAll => Action::Cmd(Cmd::SelectAll),
+    }
+}
+
 fn mi(ui: &mut Ui, pending: &mut Vec<Action>, label: &str, keys: &str, action: Action) {
     mi_en(ui, pending, label, keys, true, action);
 }
@@ -564,6 +576,10 @@ impl App {
             if !out.cmds.is_empty() {
                 self.active_pane = pane;
                 self.pending.extend(out.cmds.into_iter().map(Action::Table));
+            }
+            if let Some(c) = out.clip {
+                self.active_pane = pane;
+                self.pending.push(clip_action(c));
             }
             return;
         }

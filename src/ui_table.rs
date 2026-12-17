@@ -14,7 +14,7 @@ mod cmds;
 mod input;
 mod paint;
 
-pub use cmds::{cmd_state, menu_items, run_cmd, CmdState, TableCmd};
+pub use cmds::{cmd_state, menu_items, run_cmd, ClipCmd, CmdState, TableCmd};
 
 /// Ab dieser Textgröße startet eine Tabellendatei nicht in der Tabelle.
 pub const AUTO_TABLE_MAX_BYTES: usize = 50 << 20;
@@ -100,6 +100,8 @@ pub struct TableOut {
     pub status: Option<String>,
     /// Befehle aus Kontextmenü und Filterleiste; laufen als `Action::Table`.
     pub cmds: Vec<TableCmd>,
+    /// Zwischenablage-Befehl aus dem Kontextmenü; läuft wie Menü „Bearbeiten“.
+    pub clip: Option<ClipCmd>,
 }
 
 /// Startet dieses Dokument beim Öffnen in der Tabelle?
@@ -895,11 +897,16 @@ fn draw(
     cx.out.focused = has_focus;
     paint::paint(ui, &mut cx, &lay, &p, &chars, has_focus, pal, m, retro, edit_id);
 
-    // Kontextmenü auf Zelle, Nummer und Überschrift: dieselben Befehle wie im Menü „Tabelle“.
+    // Kontextmenü auf Zelle, Nummer und Überschrift: Zwischenablage wie im Menü „Bearbeiten“,
+    // danach dieselben Befehle wie im Menü „Tabelle“.
     let state = cx.cmd_state(&p);
     let out = &mut *cx.out;
     resp.context_menu(|ui| {
         ui.set_min_width(250.0);
+        if let Some(c) = cmds::clip_items(ui, &state) {
+            out.clip = Some(c);
+        }
+        ui.separator();
         if let Some(c) = menu_items(ui, &state) {
             out.cmds.push(c);
         }

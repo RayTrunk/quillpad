@@ -2486,3 +2486,38 @@ fn finished_download_drops_a_late_update_result() {
     assert!(r.app.update_job.is_none());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn table_context_menu_clipboard_entries() {
+    use crate::ui_chrome::clip_action;
+    use crate::ui_table::ClipCmd;
+    let mut r = Rig::new();
+    let dir = open_csv(&mut r, "tblctxclip", "t.csv", "a,b\n1,2\n3,4\n");
+    assert!(matches!(clip_action(ClipCmd::Paste), Action::Paste), "Einfügen liest die Zwischenablage");
+    r.act(clip_action(ClipCmd::Copy));
+    assert_eq!(r.copied.as_deref(), Some("1"), "Kopieren nimmt die aktive Zelle");
+    r.act(clip_action(ClipCmd::SelectAll));
+    r.act(clip_action(ClipCmd::Copy));
+    assert_eq!(r.copied.as_deref(), Some("1\t2\n3\t4"), "Kopieren nach „Alles auswählen“ nimmt alle Zellen");
+    r.act(clip_action(ClipCmd::Delete));
+    assert_eq!(r.text(), "a,b\n,\n,\n", "Löschen leert die Zellen");
+    r.act(Action::Cmd(Cmd::Undo));
+    r.act(clip_action(ClipCmd::SelectAll));
+    r.act(clip_action(ClipCmd::Cut));
+    assert_eq!(r.text(), "a,b\n,\n,\n", "Ausschneiden leert die Zellen");
+    assert_eq!(r.copied.as_deref(), Some("1\t2\n3\t4"));
+
+    // Schreibgeschützt: Kopieren und Auswählen bleiben, Ändern ist gesperrt.
+    let state = |r: &mut Rig| {
+        let p = &mut r.app.panes[r.app.active_pane];
+        let v = &mut p.tabs[p.active];
+        let d = r.app.docs.get_mut(&v.doc).unwrap();
+        crate::ui_table::cmd_state(d, v).unwrap()
+    };
+    assert!(ClipCmd::ALL.iter().all(|&c| state(&mut r).clip_enabled(c)));
+    r.app.cur_doc_mut().read_only = true;
+    let s = state(&mut r);
+    assert!(s.clip_enabled(ClipCmd::Copy) && s.clip_enabled(ClipCmd::SelectAll));
+    assert!(!s.clip_enabled(ClipCmd::Cut) && !s.clip_enabled(ClipCmd::Paste) && !s.clip_enabled(ClipCmd::Delete));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

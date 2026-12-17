@@ -55,6 +55,41 @@ impl TableCmd {
     }
 }
 
+/// Zwischenablage-Befehle im Kontextmenü der Tabelle. Sie laufen über dieselben Befehle wie
+/// Menü „Bearbeiten“ und Tastatur, wirken also auf die ausgewählten Zellen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipCmd {
+    Cut,
+    Copy,
+    Paste,
+    Delete,
+    SelectAll,
+}
+
+impl ClipCmd {
+    pub const ALL: [ClipCmd; 5] = [ClipCmd::Cut, ClipCmd::Copy, ClipCmd::Paste, ClipCmd::Delete, ClipCmd::SelectAll];
+
+    pub fn label(self) -> String {
+        match self {
+            ClipCmd::Cut => crate::t!("menu.cut"),
+            ClipCmd::Copy => crate::t!("menu.copy"),
+            ClipCmd::Paste => crate::t!("menu.paste"),
+            ClipCmd::Delete => crate::t!("menu.delete"),
+            ClipCmd::SelectAll => crate::t!("menu.select_all"),
+        }
+    }
+
+    pub fn keys(self) -> &'static str {
+        match self {
+            ClipCmd::Cut => "Ctrl+X",
+            ClipCmd::Copy => "Ctrl+C",
+            ClipCmd::Paste => "Ctrl+V",
+            ClipCmd::Delete => "Del",
+            ClipCmd::SelectAll => "Ctrl+A",
+        }
+    }
+}
+
 /// Was gerade möglich ist; gesperrte Einträge bleiben sichtbar, nur grau.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CmdState {
@@ -87,6 +122,30 @@ impl CmdState {
             T::ClearSort => self.sorted,
         }
     }
+
+    /// Kopieren und Alles auswählen gehen immer, Ändern nur bei beschreibbarem Dokument.
+    pub fn clip_enabled(&self, c: ClipCmd) -> bool {
+        match c {
+            ClipCmd::Copy | ClipCmd::SelectAll => true,
+            ClipCmd::Cut | ClipCmd::Paste | ClipCmd::Delete => self.edit,
+        }
+    }
+}
+
+/// Zwischenablage-Einträge für das Kontextmenü; gibt den gewählten Befehl zurück.
+pub fn clip_items(ui: &mut Ui, s: &CmdState) -> Option<ClipCmd> {
+    let mut picked = None;
+    for c in ClipCmd::ALL {
+        if c == ClipCmd::SelectAll {
+            ui.separator();
+        }
+        let b = Button::new(c.label()).shortcut_text(crate::i18n::keys(c.keys()));
+        if ui.add_enabled(s.clip_enabled(c), b).clicked() {
+            picked = Some(c);
+            ui.close_menu();
+        }
+    }
+    picked
 }
 
 /// Einträge für Menü „Tabelle“ und Kontextmenü; gibt den gewählten Befehl zurück.
