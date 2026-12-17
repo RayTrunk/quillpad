@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Quillpad – a fast text editor for Windows and Linux</title>
-<meta name="description" content="Quillpad is a fast, free text editor for Windows and Linux with tabs, split view, syntax colouring for more than 100 languages and nine colour themes.">
+<meta name="description" content="Quillpad is a fast, free text editor for Windows and Linux with tabs, split view, syntax colouring for more than 100 languages, spell checking, file compare and eleven colour themes.">
 <meta property="og:title" content="Quillpad – a fast text editor for Windows and Linux">
-<meta property="og:description" content="Free and open source. Tabs, split view, syntax colouring for 100+ languages, nine colour themes, English, German and French.">
+<meta property="og:description" content="Free and open source. Tabs, split view, syntax colouring for 100+ languages, spell checking, file compare, eleven colour themes, English, German and French.">
 <meta property="og:image" content="https://raytrunk.github.io/quillpad/screenshots/site-dark.png">
 <link rel="icon" href="icon.png" type="image/png">
 <style>
@@ -77,6 +77,7 @@
     <div class="links">
       <a href="#features">Features</a>
       <a href="#csv">CSV</a>
+      <a href="#new">New in 1.0</a>
       <a href="#screenshots">Screenshots</a>
       <a href="#themes">Themes</a>
       <a href="#shortcuts">Shortcuts</a>
@@ -115,7 +116,22 @@
       <div class="card"><h3>Large files</h3><p>Text is held in a rope and coloured piece by piece, so big files stay responsive. Unsaved work is backed up every few seconds.</p></div>
       <div class="card"><h3>Three languages</h3><p>The interface follows your system language – English, German or French – and can be switched at any time. Shortcuts are shown the way your language writes them.</p></div>
       <div class="card"><h3>Fits in</h3><p>Installer with Start menu entry, “Open with” and an optional “Edit with Quillpad” context menu; on Linux a menu entry via <code>install.sh</code>.</p></div>
-      <div class="card"><h3>Stays current</h3><p>A small notice tells you when a new version is out on GitHub. It checks at most once a day and can be turned off.</p></div>
+      <div class="card"><h3>Spell checking</h3><p>Red wavy lines under unknown words, suggestions on right-click and a personal word list. English, German and French are built in; more languages can be imported as Thunderbird dictionaries.</p></div>
+      <div class="card"><h3>Compare two files</h3><p>Two open files side by side with added, removed and changed lines highlighted. <kbd>F8</kbd> jumps to the next difference, and you can keep editing while it updates.</p></div>
+      <div class="card"><h3>Markdown preview</h3><p>A live preview of Markdown files in the right half of the window. Images are loaded only from the document's own folder, never from the network.</p></div>
+      <div class="card"><h3>Format and encode</h3><p>Pretty-print or compact JSON and XML with exact error positions, and encode or decode Base64, URL and HTML entities – each as a single undo step.</p></div>
+      <div class="card"><h3>Never lose a tab</h3><p>Reopen closed tabs with <kbd>Ctrl+Shift+T</kbd>, and let Quillpad save automatically after a pause or when you switch windows – without overwriting changes made by other programs.</p></div>
+      <div class="card"><h3>Your shortcuts</h3><p>Every command's keyboard shortcut can be changed in one window. Conflicts are shown before anything is replaced, and one click resets everything.</p></div>
+      <div class="card"><h3>Stays current</h3><p>Quillpad tells you when a new version is out on GitHub and can update itself. It checks at most once a day and can be turned off.</p></div>
+    </div>
+  </section>
+
+  <section id="new">
+    <h2>New in 1.0</h2>
+    <p class="intro">Spell checking for prose and for the comments and strings in source code, a side-by-side compare of two files, a live Markdown preview, JSON and XML formatting, customisable shortcuts and the new “Glass” colour scheme.</p>
+    <div class="gallery">
+      <figure><img src="screenshots/en-spell.png" alt="Two misspelled words underlined with red wavy lines in the Glass Light theme" width="1250" height="875" loading="lazy"><figcaption>Spell checking, Glass Light theme</figcaption></figure>
+      <figure><img src="screenshots/en-compare.png" alt="Two shopping lists compared side by side, with a changed line in yellow and an added line in green" width="1250" height="875" loading="lazy"><figcaption>Comparing two files – changed words stand out within changed lines</figcaption></figure>
     </div>
   </section>
 
@@ -140,8 +156,10 @@
   </section>
 
   <section id="themes">
-    <h2>Nine colour themes</h2>
+    <h2>Eleven colour themes</h2>
     <ul class="themes">
+      <li style="--dot: #e9eef6">Glass Light</li>
+      <li style="--dot: #1f2230">Glass Dark</li>
       <li style="--dot: #f5f6f8">Light</li>
       <li style="--dot: #1e1e1e">Dark</li>
       <li style="--dot: #fdf6e3">Solarized Light</li>
@@ -171,6 +189,8 @@
         <tr><td><kbd>Ctrl+B</kbd></td><td>jump to the matching bracket</td></tr>
         <tr><td><kbd>Ctrl+F2</kbd>, <kbd>F2</kbd></td><td>set / jump to bookmarks</td></tr>
         <tr><td><kbd>Alt+0</kbd></td><td>fold everything</td></tr>
+        <tr><td><kbd>Ctrl+Shift+D</kbd></td><td>compare with another file</td></tr>
+        <tr><td><kbd>F8</kbd>, <kbd>Shift+F8</kbd></td><td>next / previous difference</td></tr>
       </table>
       <table>
         <tr><td><kbd>Ctrl</kbd> + click</td><td>add another cursor</td></tr>
@@ -181,9 +201,11 @@
         <tr><td><kbd>Ctrl+Space</kbd></td><td>complete a word from the document</td></tr>
         <tr><td><kbd>Alt+C</kbd></td><td>insert a number sequence</td></tr>
         <tr><td><kbd>Ctrl+Tab</kbd></td><td>next tab</td></tr>
+        <tr><td><kbd>Ctrl+Shift+T</kbd></td><td>reopen closed tab</td></tr>
+        <tr><td><kbd>Ctrl+Shift+M</kbd></td><td>Markdown preview</td></tr>
       </table>
     </div>
-    <p style="color: var(--dim)">The full list is under <em>Help → Keyboard Shortcuts</em>.</p>
+    <p style="color: var(--dim)">The full list is under <em>Help → Keyboard Shortcuts</em>, where every shortcut can also be changed.</p>
   </section>
 
   <section id="download" class="download">
