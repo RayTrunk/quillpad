@@ -252,6 +252,8 @@ pub struct App {
     pub compare: Option<crate::diff::Compare>,
     pub speller: crate::spell::Speller,
     pub spell_menu: Option<SpellMenu>,
+    /// Laufender Wörterbuch-Import (prüft das Wörterbuch im Hintergrund).
+    import_job: Option<std::sync::mpsc::Receiver<Result<String, crate::spell::ImportError>>>,
     pub metrics: Option<Metrics>,
     pub rebuild_metrics: bool,
     pub style_dirty: bool,
@@ -335,6 +337,7 @@ impl App {
             compare: None,
             speller: crate::spell::Speller::new(storage_dir),
             spell_menu: None,
+            import_job: None,
             metrics: None,
             rebuild_metrics: false,
             style_dirty: true,
@@ -1583,14 +1586,15 @@ Leim;3;
     /// Öffnet das Rechtschreibmenü für das markierte Wort an `pos` im aktiven Dokument; ohne
     /// markiertes Wort dort gibt es keins. Die Vorschläge kommen aus einem Hintergrund-Thread.
     pub fn open_spell_menu_at(&mut self, pos: usize) {
-        self.spell_menu = None;
         let d = self.cur_doc();
-        if !crate::spell::spell_enabled(d) {
-            return;
-        }
         let (id, rev, code) = (d.id, d.rev, crate::spell::doc_code(d));
-        let Some((start, end)) = self.speller.bad_word_at(id, pos) else { return };
-        if end > self.cur_doc().len() {
+        let found = if crate::spell::spell_enabled(d) { self.speller.bad_word_at(id, pos) } else { None };
+        let Some((start, end)) = found.filter(|&(_, end)| end <= d.len()) else {
+            self.spell_menu = None;
+            return;
+        };
+        // Dasselbe Wort im selben Stand: Menü und laufende Suche bleiben.
+        if self.spell_menu.as_ref().is_some_and(|m| (m.doc, m.start, m.end, m.rev) == (id, start, end, rev)) {
             return;
         }
         let word = self.cur_doc().slice(start, end);
@@ -1639,22 +1643,62 @@ Leim;3;
         self.apply_cmd(Cmd::ReplaceRange { start, end, text: with });
     }
 
-    /// Wörterbuch importieren (Dateiauswahl, dann Meldung).
+    /// Wörterbuch importieren: Dateiauswahl, dann `start_import`.
     fn import_dictionary(&mut self) {
+        if self.storage.is_none() {
+            self.message(&crate::t!("spell.import"), crate::spell::ImportError::NoStorage.message());
+            return;
+        }
+        if let Some(src) = rfd::FileDialog::new().add_filter("Hunspell", &["xpi", "aff", "dic"]).pick_file() {
+            self.start_import(src);
+        }
+    }
+
+    /// Importiert `src` im Hintergrund (das Prüfen des Wörterbuchs dauert); bis dahin steht
+    /// „wird geprüft“ da, danach das Ergebnis.
+    pub fn start_import(&mut self, src: PathBuf) {
         let title = crate::t!("spell.import");
         let Some(dir) = self.storage.as_ref().map(|s| s.dir.clone()) else {
             self.message(&title, crate::spell::ImportError::NoStorage.message());
             return;
         };
-        let Some(src) = rfd::FileDialog::new().add_filter("Hunspell", &["xpi", "aff", "dic"]).pick_file() else { return };
-        let text = match crate::spell::import(&src, &dir) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = self.ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::spell::import(&src, &dir));
+            ctx.request_repaint();
+        });
+        self.import_job = Some(rx);
+        self.message(&title, crate::t!("spell.checking"));
+    }
+
+    fn poll_import(&mut self) {
+        let Some(rx) = &self.import_job else { return };
+        let result = match rx.try_recv() {
+            Ok(r) => r,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => Err(crate::spell::ImportError::Io(String::new())),
+        };
+        self.import_job = None;
+        let text = match result {
             Ok(code) => {
                 self.speller.refresh_languages();
                 crate::t!("spell.imported", code = code)
             }
             Err(e) => crate::t!("spell.import_failed", error = e.message()),
         };
-        self.message(&title, text);
+        self.message(&crate::t!("spell.import"), text);
+    }
+
+    /// Meldet einmal, wenn sich das Wörterbuch einer gewählten Sprache nicht laden ließ;
+    /// sonst sähe „keine Fehler“ genauso aus wie „Wörterbuch kaputt“.
+    fn report_spell_load_failure(&mut self) {
+        if self.dialog.is_some() {
+            return;
+        }
+        if let Some(code) = self.speller.take_load_failure() {
+            self.message(&crate::t!("spell.menu_check"), crate::t!("spell.load_failed", code = code));
+        }
     }
 
     /// Wendet `f` auf die Hauptauswahl (ohne Auswahl: das ganze Dokument) an. Ein Fehler zeigt
@@ -2335,6 +2379,8 @@ Leim;3;
         self.poll_find_job(ctx);
         self.poll_update();
         self.poll_spell_menu();
+        self.poll_import();
+        self.report_spell_load_failure();
         self.poll_print();
         self.run_pending(ctx);
         self.compare_tick();

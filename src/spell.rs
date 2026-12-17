@@ -189,6 +189,8 @@ pub struct Speller {
     ignored: HashSet<String>,
     caches: HashMap<String, HashMap<String, bool>>,
     lines: HashMap<DocId, LineCache>,
+    /// Sprachen, deren Wörterbuch sich nicht laden ließ und die noch nicht gemeldet wurden.
+    load_failures: Vec<String>,
     /// Zählt jede Änderung an Wortliste und Ignorierliste; Zeilencaches vergleichen damit.
     pub epoch: u64,
 }
@@ -203,6 +205,7 @@ impl Speller {
             ignored: HashSet::new(),
             caches: HashMap::new(),
             lines: HashMap::new(),
+            load_failures: Vec::new(),
             epoch: 0,
         };
         if let Some(dir) = s.dict_dir() {
@@ -274,7 +277,10 @@ impl Speller {
                         self.apply_personal(&mut arc);
                         Slot::Ready(arc)
                     }
-                    None => Slot::Failed,
+                    None => {
+                        self.load_failures.push(code.to_string());
+                        Slot::Failed
+                    }
                 };
                 let ok = matches!(slot, Slot::Ready(_));
                 self.slots.insert(code.to_string(), slot);
@@ -302,10 +308,16 @@ impl Speller {
                 self.slots.insert(code.to_string(), Slot::Loading(rx));
             }
             None => {
+                self.load_failures.push(code.to_string());
                 self.slots.insert(code.to_string(), Slot::Failed);
             }
         }
         false
+    }
+
+    /// Eine Sprache, deren Wörterbuch sich seit der letzten Abfrage nicht laden ließ (je einmal).
+    pub fn take_load_failure(&mut self) -> Option<String> {
+        (!self.load_failures.is_empty()).then(|| self.load_failures.remove(0))
     }
 
     /// Wartet höchstens `timeout`, bis das Wörterbuch geladen ist (für Tests).
@@ -554,6 +566,10 @@ pub enum ImportError {
     Io(String),
     /// Kein Einstellungsordner, in den importiert werden könnte.
     NoStorage,
+    /// Das Paar lässt sich nicht als Wörterbuch lesen (Meldung des Parsers).
+    Invalid(String),
+    /// Der Code gehört einem mitgelieferten Wörterbuch, das ein Import nicht ersetzt.
+    Builtin(String),
 }
 
 impl ImportError {
@@ -563,6 +579,8 @@ impl ImportError {
             ImportError::TooLarge => crate::t!("spell.too_large"),
             ImportError::Io(e) => e.clone(),
             ImportError::NoStorage => crate::t!("spell.no_storage"),
+            ImportError::Invalid(e) => crate::t!("spell.invalid", error = e),
+            ImportError::Builtin(code) => crate::t!("spell.builtin", code = code),
         }
     }
 }
@@ -591,16 +609,16 @@ fn safe_code(s: &str) -> Option<String> {
 }
 
 /// Importiert ein Wörterbuch: eine `.xpi` (Zip mit `.aff`/`.dic`, Code aus `manifest.json`
-/// oder dem Namen der `.dic`) oder ein `.aff`/`.dic`-Paar mit gleichem Namen. Ergebnis sind
-/// `<user_dir>/dictionaries/<code>.aff` und `.dic` in UTF-8. Liefert den Code.
+/// oder dem Namen der `.dic`) oder ein `.aff`/`.dic`-Paar mit gleichem Namen. Das Paar muss
+/// sich als Wörterbuch lesen lassen; erst dann entstehen `<user_dir>/dictionaries/<code>.aff`
+/// und `.dic` in UTF-8. Liefert den Code. Kann über eine Sekunde dauern (Hintergrund-Thread).
 pub fn import(src: &Path, user_dir: &Path) -> Result<String, ImportError> {
     let ext = src.extension().and_then(|x| x.to_str()).map(str::to_ascii_lowercase);
     let (code, aff, dic) = match ext.as_deref() {
         Some("aff") | Some("dic") => {
-            let (aff, dic) = (src.with_extension("aff"), src.with_extension("dic"));
-            if !aff.is_file() || !dic.is_file() {
+            let (Some(aff), Some(dic)) = (sibling_file(src, "aff"), sibling_file(src, "dic")) else {
                 return Err(ImportError::NoPair);
-            }
+            };
             let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("");
             let code = safe_code(stem).ok_or(ImportError::NoPair)?;
             let read = |p: &Path| -> Result<Vec<u8>, ImportError> { read_limited(&mut std::fs::File::open(p)?, IMPORT_LIMIT) };
@@ -608,50 +626,71 @@ pub fn import(src: &Path, user_dir: &Path) -> Result<String, ImportError> {
         }
         _ => import_zip(src)?,
     };
+    if builtin_files(&code).is_some() {
+        return Err(ImportError::Builtin(code));
+    }
+    let (aff_text, dic_text) = (to_utf8(&aff, None), to_utf8(&dic, Some(&aff)));
+    Dictionary::new(&aff_text, &dic_text).map_err(|e| ImportError::Invalid(e.to_string()))?;
     let dir = user_dir.join("dictionaries");
     std::fs::create_dir_all(&dir)?;
-    std::fs::write(dir.join(format!("{code}.aff")), to_utf8(&aff, None))?;
-    std::fs::write(dir.join(format!("{code}.dic")), to_utf8(&dic, Some(&aff)))?;
+    write_pair(&dir, &code, &aff_text, &dic_text)?;
     Ok(code)
+}
+
+/// Schreibt beide Dateien erst unter Zwischennamen und benennt sie dann um; ein Fehler
+/// hinterlässt kein halbes Paar. Die `.dic` kommt zuerst, denn erst die `.aff` macht das
+/// Paar sichtbar (`scan_imported`).
+fn write_pair(dir: &Path, code: &str, aff: &str, dic: &str) -> std::io::Result<()> {
+    let (aff_tmp, dic_tmp) = (dir.join(format!("{code}.aff.tmp")), dir.join(format!("{code}.dic.tmp")));
+    let r = (|| {
+        std::fs::write(&aff_tmp, aff)?;
+        std::fs::write(&dic_tmp, dic)?;
+        std::fs::rename(&dic_tmp, dir.join(format!("{code}.dic")))?;
+        std::fs::rename(&aff_tmp, dir.join(format!("{code}.aff")))
+    })();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&aff_tmp);
+        let _ = std::fs::remove_file(&dic_tmp);
+    }
+    r
+}
+
+/// Die Geschwisterdatei mit gleichem Namen und Endung `ext` (Groß-/Kleinschreibung egal).
+fn sibling_file(src: &Path, ext: &str) -> Option<PathBuf> {
+    [ext.to_string(), ext.to_ascii_uppercase()].iter().map(|e| src.with_extension(e)).find(|p| p.is_file())
 }
 
 /// Code, `.aff` und `.dic` aus einem Zip (`.xpi`).
 fn import_zip(src: &Path) -> Result<(String, Vec<u8>, Vec<u8>), ImportError> {
     let bad = |e: zip::result::ZipError| ImportError::Io(e.to_string());
     let mut z = zip::ZipArchive::new(std::fs::File::open(src)?).map_err(bad)?;
-    let names: Vec<String> = z.file_names().map(str::to_string).collect();
+    // Kleingeschriebener Name -> Name im Archiv.
+    let names: HashMap<String, String> = z.file_names().map(|n| (n.to_ascii_lowercase(), n.to_string())).collect();
+    let aff_of = |dic: &str| names.get(&format!("{}aff", &dic.to_ascii_lowercase()[..dic.len() - 3])).cloned();
+    let is_dic = |n: &str| n.to_ascii_lowercase().ends_with(".dic");
     let mut read = |name: &str| -> Result<Vec<u8>, ImportError> { read_limited(&mut z.by_name(name).map_err(bad)?, IMPORT_LIMIT) };
     // Aus dem Manifest: "dictionaries": {"de-DE": "dictionaries/de-DE.dic"}
-    let from_manifest = if names.iter().any(|n| n == "manifest.json") {
-        serde_json::from_slice::<serde_json::Value>(&read("manifest.json")?)
-            .ok()
-            .and_then(|v| {
-                let (code, path) = v.get("dictionaries")?.as_object()?.iter().next()?;
-                Some((code.clone(), path.as_str()?.trim_start_matches('/').to_string()))
-            })
-            .filter(|(_, dic)| dic.to_ascii_lowercase().ends_with(".dic") && names.contains(dic))
-    } else {
-        None
+    let from_manifest = match names.get("manifest.json") {
+        Some(m) => serde_json::from_slice::<serde_json::Value>(&read(m)?).ok().and_then(|v| {
+            let (code, path) = v.get("dictionaries")?.as_object()?.iter().next()?;
+            let path = path.as_str()?.trim_start_matches('/');
+            let dic = names.get(&path.to_ascii_lowercase()).filter(|d| is_dic(d))?;
+            Some((code.clone(), dic.clone()))
+        }),
+        None => None,
     };
     let (code, dic) = match from_manifest {
         Some(found) => found,
         None => {
-            let dic = names.iter().find(|n| n.to_ascii_lowercase().ends_with(".dic") && names.contains(&aff_name(n))).ok_or(ImportError::NoPair)?;
-            (String::new(), dic.clone())
+            let mut dics: Vec<&String> = names.values().filter(|n| is_dic(n) && aff_of(n).is_some()).collect();
+            dics.sort();
+            (String::new(), (*dics.first().ok_or(ImportError::NoPair)?).clone())
         }
     };
-    let aff = aff_name(&dic);
-    if !names.contains(&aff) {
-        return Err(ImportError::NoPair);
-    }
+    let aff = aff_of(&dic).ok_or(ImportError::NoPair)?;
     let stem = Path::new(&dic).file_stem().and_then(|s| s.to_str()).unwrap_or("");
     let code = safe_code(&code).or_else(|| safe_code(stem)).ok_or(ImportError::NoPair)?;
     Ok((code, read(&aff)?, read(&dic)?))
-}
-
-/// `x/de.dic` -> `x/de.aff`.
-fn aff_name(dic: &str) -> String {
-    format!("{}aff", &dic[..dic.len() - 3])
 }
 
 /// Importierte Wörterbücher: jede `.aff` mit gleichnamiger `.dic`.
@@ -923,8 +962,77 @@ mod tests {
         assert!(matches!(import(&d.join("kaputt.xpi"), &d), Err(ImportError::Io(_))));
         write_zip(&d.join("m.xpi"), &[("manifest.json", b"{kein json"), ("a.aff", b"SET UTF-8\n"), ("a.dic", b"1\nHaus\n")]);
         assert_eq!(import(&d.join("m.xpi"), &d), Ok("a".to_string()));
-        assert!(matches!(import(&d.join("fehlt.aff"), &d), Err(ImportError::NoPair | ImportError::Io(_))));
+        assert_eq!(import(&d.join("fehlt.aff"), &d), Err(ImportError::NoPair));
         assert!(!ImportError::Io("x".into()).message().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn unreadable_dictionary_is_refused_and_nothing_is_written() {
+        let d = temp_dir("import-invalid");
+        std::fs::write(d.join("xx_XX.aff"), "SET UTF-8
+FLAG bogus
+").unwrap();
+        std::fs::write(d.join("xx_XX.dic"), "1
+Haus
+").unwrap();
+        assert!(matches!(import(&d.join("xx_XX.dic"), &d), Err(ImportError::Invalid(_))));
+        assert!(!d.join("dictionaries/xx-XX.aff").exists());
+        assert!(!d.join("dictionaries/xx-XX.dic").exists());
+        assert!(!ImportError::Invalid("x".into()).message().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn builtin_codes_are_not_imported() {
+        let d = temp_dir("import-builtin");
+        write_zip(&d.join("de.xpi"), &[("de_DE.aff", b"SET UTF-8
+"), ("de_DE.dic", b"1
+Haus
+")]);
+        assert_eq!(import(&d.join("de.xpi"), &d), Err(ImportError::Builtin("de-DE".into())));
+        assert!(!d.join("dictionaries/de-DE.aff").exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn upper_case_endings_are_found() {
+        let d = temp_dir("import-case");
+        write_zip(&d.join("u.xpi"), &[("Dict/XY.AFF", b"SET UTF-8
+"), ("Dict/XY.DIC", b"1
+Haus
+")]);
+        assert_eq!(import(&d.join("u.xpi"), &d), Ok("XY".to_string()));
+        assert_eq!(std::fs::read_to_string(d.join("dictionaries/XY.dic")).unwrap(), "1
+Haus
+");
+        std::fs::write(d.join("QQ.AFF"), "SET UTF-8
+").unwrap();
+        std::fs::write(d.join("QQ.DIC"), "1
+Haus
+").unwrap();
+        assert_eq!(import(&d.join("QQ.DIC"), &d), Ok("QQ".to_string()));
+        assert!(std::fs::read_dir(d.join("dictionaries")).unwrap().flatten().all(|e| !e.path().to_string_lossy().ends_with(".tmp")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_dictionary_that_fails_to_load_is_reported_once() {
+        let d = temp_dir("load-failed");
+        let dd = d.join("dictionaries");
+        std::fs::create_dir_all(&dd).unwrap();
+        std::fs::write(dd.join("xx-XX.aff"), "SET UTF-8
+FLAG bogus
+").unwrap();
+        std::fs::write(dd.join("xx-XX.dic"), "1
+Haus
+").unwrap();
+        let mut s = Speller::new(Some(d.clone()));
+        assert_eq!(s.take_load_failure(), None);
+        assert!(!s.wait_ready("xx-XX", Duration::from_secs(10)));
+        assert_eq!(s.take_load_failure(), Some("xx-XX".to_string()));
+        assert_eq!(s.correct("xx-XX", "Hauss"), Some(true));
+        assert_eq!(s.take_load_failure(), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 

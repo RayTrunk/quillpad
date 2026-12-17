@@ -3564,6 +3564,7 @@ fn right_click_on_a_marked_word_opens_the_spell_menu() {
 #[test]
 fn suggestions_for_a_changed_document_are_dropped() {
     let mut r = spell_rig();
+    r.app.spell_menu = None;
     r.app.open_spell_menu_at(8);
     r.app.cur_doc_mut().rev += 1;
     let t0 = std::time::Instant::now();
@@ -3571,4 +3572,100 @@ fn suggestions_for_a_changed_document_are_dropped() {
         r.frames(1);
     }
     assert!(r.app.spell_menu.as_ref().unwrap().suggestions.is_empty());
+}
+
+/// Wartet, bis der Import im Hintergrund fertig ist, und liefert die Meldung.
+fn import_message(r: &mut Rig) -> String {
+    let checking = crate::t!("spell.checking");
+    let t0 = std::time::Instant::now();
+    loop {
+        r.frames(1);
+        match &r.app.dialog {
+            Some(crate::app::Dialog::Message { text, .. }) if *text != checking => return text.clone(),
+            _ if t0.elapsed() > std::time::Duration::from_secs(20) => panic!("Import endet nicht"),
+            _ => {}
+        }
+    }
+}
+
+fn import_rig(tag: &str) -> (Rig, std::path::PathBuf) {
+    let mut r = Rig::new();
+    let d = temp_dir(tag);
+    let data = d.join("data");
+    r.app.storage = Some(crate::settings::Storage { dir: data.clone() });
+    r.app.speller = crate::spell::Speller::new(Some(data));
+    (r, d)
+}
+
+#[test]
+fn import_checks_the_dictionary_in_the_background() {
+    let (mut r, d) = import_rig("spell-import-ok");
+    std::fs::write(d.join("xx_XX.aff"), "SET UTF-8
+").unwrap();
+    std::fs::write(d.join("xx_XX.dic"), "1
+Haus
+").unwrap();
+    r.app.start_import(d.join("xx_XX.aff"));
+    match &r.app.dialog {
+        Some(crate::app::Dialog::Message { text, .. }) => assert_eq!(text, &crate::t!("spell.checking")),
+        _ => panic!("Hinweis erwartet"),
+    }
+    assert_eq!(import_message(&mut r), "Wörterbuch „xx-XX“ importiert.");
+    assert!(r.app.speller.languages().contains(&"xx-XX".to_string()));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn import_of_an_unreadable_dictionary_fails_with_a_message() {
+    let (mut r, d) = import_rig("spell-import-bad");
+    std::fs::write(d.join("xx_XX.aff"), "SET UTF-8
+FLAG bogus
+").unwrap();
+    std::fs::write(d.join("xx_XX.dic"), "1
+Haus
+").unwrap();
+    r.app.start_import(d.join("xx_XX.aff"));
+    let msg = import_message(&mut r);
+    assert!(msg.starts_with("Import fehlgeschlagen: Die Dateien lassen sich nicht als Wörterbuch lesen"), "{msg}");
+    assert!(!r.app.speller.languages().contains(&"xx-XX".to_string()));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn a_selected_dictionary_that_fails_to_load_is_reported_once() {
+    let (mut r, d) = import_rig("spell-load-failed");
+    let dd = d.join("data/dictionaries");
+    std::fs::create_dir_all(&dd).unwrap();
+    std::fs::write(dd.join("xx-XX.aff"), "SET UTF-8
+FLAG bogus
+").unwrap();
+    std::fs::write(dd.join("xx-XX.dic"), "1
+Haus
+").unwrap();
+    r.app.speller.refresh_languages();
+    r.app.cur_doc_mut().spell_lang = Some("xx-XX".into());
+    r.set_text("Hauss");
+    let t0 = std::time::Instant::now();
+    while r.app.dialog.is_none() && t0.elapsed() < std::time::Duration::from_secs(10) {
+        r.frames(1);
+    }
+    match &r.app.dialog {
+        Some(crate::app::Dialog::Message { text, .. }) => assert!(text.contains("„xx-XX“ ließ sich nicht laden"), "{text}"),
+        _ => panic!("Meldung erwartet"),
+    }
+    r.app.dialog = None;
+    r.frames(5);
+    assert!(r.app.dialog.is_none(), "nur einmal");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn right_click_on_the_same_word_keeps_the_running_search() {
+    let mut r = spell_rig();
+    r.app.spell_menu = None;
+    r.app.open_spell_menu_at(8);
+    assert!(r.app.spell_menu.as_mut().unwrap().searching());
+    r.app.spell_menu.as_mut().unwrap().suggestions.push("Marke".into());
+    r.app.open_spell_menu_at(7);
+    assert_eq!(r.app.spell_menu.as_ref().unwrap().suggestions, vec!["Marke".to_string()], "dasselbe Menü");
 }
