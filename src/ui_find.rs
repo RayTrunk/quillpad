@@ -737,7 +737,7 @@ impl App {
         let live = self.live_count();
         let mut act = Vec::new();
         egui::TopBottomPanel::top("findbar")
-            .frame(egui::Frame::NONE.fill(c.window).inner_margin(egui::Margin { left: 6, right: 8, top: 4, bottom: 4 }))
+            .frame(egui::Frame::NONE.fill(c.panel).inner_margin(egui::Margin { left: 6, right: 8, top: 4, bottom: 4 }))
             .show(ctx, |ui| {
                 let f = &mut self.find;
                 ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -888,7 +888,7 @@ impl App {
             .default_width(320.0)
             .min_width(250.0)
             .max_width(560.0)
-            .frame(egui::Frame::NONE.fill(c.window).inner_margin(10))
+            .frame(egui::Frame::NONE.fill(c.panel).inner_margin(10))
             .show(ctx, |ui| {
                 let f = &mut self.find;
                 ui.spacing_mut().item_spacing = vec2(4.0, 5.0);

@@ -83,7 +83,8 @@ impl Default for Settings {
             ed: EdOpts::default(),
             font: "Courier New".into(),
             font_size: 16.0,
-            theme: ThemeId::Light,
+            // Neue Installationen starten in Glas; gespeicherte Einstellungen bleiben.
+            theme: ThemeId::GlassLight,
             language: None,
             dark: false,
             remember_session: true,
@@ -163,7 +164,8 @@ impl Storage {
 
     pub fn load_settings(&self) -> Settings {
         let mut s: Settings = Self::read(&self.dir.join("settings.json"));
-        if std::mem::take(&mut s.dark) && s.theme == ThemeId::Light {
+        // Sehr alte Einstellungen kannten nur „dunkel“: das wird das klassische Dunkel.
+        if std::mem::take(&mut s.dark) && matches!(s.theme, ThemeId::Light | ThemeId::GlassLight) {
             s.theme = ThemeId::Dark;
         }
         s
@@ -197,7 +199,7 @@ mod tests {
         assert_eq!(partial.theme, ThemeId::Dark, "altes dark wird übernommen");
         assert_eq!(partial.font, "Courier New");
         std::fs::write(dir.join("settings.json"), b"kaputt").unwrap();
-        assert_eq!(st.load_settings().theme, ThemeId::Light);
+        assert_eq!(st.load_settings().theme, ThemeId::GlassLight, "neue Installationen starten in Glas");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

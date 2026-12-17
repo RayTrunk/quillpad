@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum ThemeId {
     #[default]
+    GlassLight,
+    GlassDark,
     Light,
     Dark,
     SolarizedLight,
@@ -19,7 +21,9 @@ pub enum ThemeId {
 }
 
 impl ThemeId {
-    pub const ALL: [ThemeId; 9] = [
+    pub const ALL: [ThemeId; 11] = [
+        ThemeId::GlassLight,
+        ThemeId::GlassDark,
         ThemeId::Light,
         ThemeId::Dark,
         ThemeId::SolarizedLight,
@@ -33,6 +37,8 @@ impl ThemeId {
 
     pub fn label(self) -> String {
         match self {
+            ThemeId::GlassLight => crate::t!("theme.glass_light"),
+            ThemeId::GlassDark => crate::t!("theme.glass_dark"),
             ThemeId::Light => crate::t!("theme.light"),
             ThemeId::Dark => crate::t!("theme.dark"),
             ThemeId::SolarizedLight => crate::t!("theme.solarized_light"),
@@ -48,6 +54,8 @@ impl ThemeId {
     /// Kurzname für --state theme=…
     pub fn key(self) -> &'static str {
         match self {
+            ThemeId::GlassLight => "glass-light",
+            ThemeId::GlassDark => "glass-dark",
             ThemeId::Light => "light",
             ThemeId::Dark => "dark",
             ThemeId::SolarizedLight => "solarized-light",
@@ -65,12 +73,17 @@ impl ThemeId {
     }
 
     pub fn is_dark(self) -> bool {
-        matches!(self, ThemeId::Dark | ThemeId::SolarizedDark | ThemeId::Nord | ThemeId::Monokai | ThemeId::HighContrast)
+        matches!(self, ThemeId::GlassDark | ThemeId::Dark | ThemeId::SolarizedDark | ThemeId::Nord | ThemeId::Monokai | ThemeId::HighContrast)
     }
 
     /// Klassischer Look mit 3D-Kanten, eigener Schrift und bunten Symbolen.
     pub fn retro(self) -> bool {
         self == ThemeId::Win98
+    }
+
+    /// Glas: Verlauf als Fensterhintergrund, schwebende abgerundete Leisten.
+    pub fn glass(self) -> bool {
+        matches!(self, ThemeId::GlassLight | ThemeId::GlassDark)
     }
 }
 
@@ -97,6 +110,9 @@ pub struct Syntax {
 
 pub fn syntax(t: ThemeId) -> Syntax {
     match t {
+        // Glas: Syntaxfarben wie Hell und Dunkel; dunkel auf leicht bläulichem Grund.
+        ThemeId::GlassLight => syntax(ThemeId::Light),
+        ThemeId::GlassDark => Syntax { bg: GLASS_DARK_BG, fg: 0xE6E6EA, ..syntax(ThemeId::Dark) },
         ThemeId::Light => Syntax {
             fg: 0x1E1E1E, bg: 0xFFFFFF, comment: 0x6A7B7D, string: 0x1C7C54, number: 0xB35C00, keyword: 0x7A3FBF,
             typ: 0x1F6FB2, pre: 0x9C5D27, op: 0x4A4A4A, func: 0x2457A6, bad: 0xD12F2F, attr: 0xAD6A00, inserted: 0x2E7D32,
@@ -154,7 +170,8 @@ pub fn csv_columns(t: ThemeId) -> &'static [Color32] {
     static SEPIA: [Color32; 6] = six([0x2F5D7C, 0x8C3F22, 0x3F6A22, 0x6B4C9A, 0x6E520C, 0x1F6B5A]);
     static HIGH: [Color32; 6] = six([0x80C0FF, 0xFFB000, 0x00FF80, 0xFF80FF, 0xFFFF00, 0x00FFFF]);
     match t {
-        ThemeId::Light => &LIGHT,
+        ThemeId::Light | ThemeId::GlassLight => &LIGHT,
+        ThemeId::GlassDark => &DARK,
         ThemeId::Win98 => &WIN98,
         ThemeId::Dark => &DARK,
         ThemeId::SolarizedLight => &SOL_LIGHT,
@@ -169,8 +186,8 @@ pub fn csv_columns(t: ThemeId) -> &'static [Color32] {
 /// Gedämpfte, aber lesbare Farbe für Trennzeichen in CSV.
 pub fn csv_delim(t: ThemeId) -> Color32 {
     rgb(match t {
-        ThemeId::Light | ThemeId::Win98 => 0x6E6E6E,
-        ThemeId::Dark => 0x9A9A9A,
+        ThemeId::Light | ThemeId::Win98 | ThemeId::GlassLight => 0x6E6E6E,
+        ThemeId::Dark | ThemeId::GlassDark => 0x9A9A9A,
         ThemeId::SolarizedLight => 0x5F6C70,
         ThemeId::SolarizedDark => 0x8A9A9C,
         ThemeId::Nord => 0xA0A8B8,
@@ -190,6 +207,16 @@ pub fn palette(t: ThemeId) -> Palette {
         ..if t.is_dark() { Palette::dark() } else { Palette::light() }
     };
     match t {
+        ThemeId::GlassLight => Palette {
+            line_bg: rgb(0xF2F6FC), sel_bg: rgb(0xCCE0FF), gutter_bg: rgb(0xFFFFFF), gutter_fg: rgb(0x9AA3B0),
+            margin_bg: rgb(0xF7F9FC), guide: rgb(0xE6EAF0), bookmark: rgb(0x007AFF),
+            scroll_bg: rgb(0xFFFFFF), scroll_fg: rgb(0xC9D1DD), ..Palette::light()
+        },
+        ThemeId::GlassDark => Palette {
+            line_bg: rgb(0x262A36), sel_bg: rgb(0x2E4C7A), gutter_bg: rgb(GLASS_DARK_BG), gutter_fg: rgb(0x6C7184),
+            margin_bg: rgb(0x1A1D26), guide: rgb(0x2C3040), bookmark: rgb(0x0A84FF), caret: rgb(0xF5F5F7),
+            scroll_bg: rgb(GLASS_DARK_BG), scroll_fg: rgb(0x3E4458), ..base
+        },
         ThemeId::Light => Palette::light(),
         ThemeId::Dark => Palette::dark(),
         ThemeId::SolarizedLight => Palette {
@@ -252,8 +279,18 @@ pub fn chrome(t: ThemeId) -> Chrome {
         hover: rgb(hover),
         hover_line: rgb(hover_line),
         hover_text: rgb(text),
+        panel: rgb(window),
     };
     match t {
+        // Glas: Leisten ohne eigene Füllung, darunter liegt der Verlauf (`glass_background`).
+        ThemeId::GlassLight => Chrome {
+            panel: Color32::TRANSPARENT,
+            ..c(0xE9EEF6, 0xF6F8FC, 0x1D1D1F, 0x5C5C62, 0xDDE3EC, 0xFFFFFF, 0x3A3A3C, 0x007AFF, 0xC9D1DD, 0xDCE9FD, 0x7FB2FF)
+        },
+        ThemeId::GlassDark => Chrome {
+            panel: Color32::TRANSPARENT,
+            ..c(0x1F2230, 0x262A38, 0xF5F5F7, 0xA1A1A8, 0x2A2E3D, GLASS_DARK_BG, 0xC7C7CC, 0x0A84FF, 0x3A3F52, 0x2D3E5E, 0x2F6BC4)
+        },
         ThemeId::Light => c(0xF3F3F3, 0xF7F7F7, 0x202020, 0x505050, 0xE2E2E2, 0xFFFFFF, 0x505050, 0x2F6FDB, 0xC4C4C4, 0xDCE8F8, 0x8FB4EA),
         ThemeId::Dark => c(0x2D2D30, 0x2D2D30, 0xE0E0E0, 0xA0A0A0, 0x3C3C40, 0x1F1F1F, 0xB0B0B0, 0x4C9AFF, 0x555558, 0x3E4A58, 0x5080B0),
         ThemeId::SolarizedLight => c(0xEEE8D5, 0xEEE8D5, 0x586E75, 0x839496, 0xDDD6C1, 0xFDF6E3, 0x657B83, 0xB58900, 0xC9C2AD, 0xE0DCC8, 0x93A1A1),
@@ -267,6 +304,41 @@ pub fn chrome(t: ThemeId) -> Chrome {
             ..c(0xC0C0C0, 0xC0C0C0, 0x000000, 0x404040, 0xC0C0C0, 0xC0C0C0, 0x000000, 0x000080, 0x808080, 0x000080, 0x000080)
         },
     }
+}
+
+/// Hintergrund des Schreibfelds in „Glas dunkel“.
+const GLASS_DARK_BG: u32 = 0x1C1E26;
+
+/// Fensterhintergrund in Glas: weicher Verlauf über vier Ecken (oben kühl, unten leicht warm).
+pub fn glass_background(p: &Painter, r: Rect, dark: bool) {
+    let [tl, tr, br, bl] = if dark {
+        [rgb(0x1B2233), rgb(0x22203A), rgb(0x1E1A28), rgb(0x181C28)]
+    } else {
+        [rgb(0xE4ECF8), rgb(0xEEE8F8), rgb(0xF6F0F4), rgb(0xECF2F6)]
+    };
+    let mut m = egui::Mesh::default();
+    for (pt, c) in [(r.left_top(), tl), (r.right_top(), tr), (r.right_bottom(), br), (r.left_bottom(), bl)] {
+        m.colored_vertex(pt, c);
+    }
+    m.add_triangle(0, 1, 2);
+    m.add_triangle(0, 2, 3);
+    p.add(egui::Shape::mesh(m));
+}
+
+/// Schwebende Glasfläche: Schatten, halbdurchsichtige Füllung, helle Lichtkante oben.
+/// Nur über dem Verlauf verwenden, nie über lesbarem Inhalt.
+pub fn glass_shapes(r: Rect, radius: f32, dark: bool) -> Vec<egui::Shape> {
+    let shadow = egui::Shadow { offset: [0, 3], blur: 12, spread: 0, color: Color32::from_black_alpha(if dark { 70 } else { 22 }) };
+    let fill = if dark { Color32::from_white_alpha(14) } else { Color32::from_white_alpha(150) };
+    let edge = if dark { Color32::from_white_alpha(30) } else { Color32::from_black_alpha(18) };
+    // Lichtkante: kurze helle Linie oben, an den Ecken ausgespart.
+    let hl = Color32::from_white_alpha(if dark { 40 } else { 230 });
+    let y = r.top() + 1.0;
+    vec![
+        shadow.as_shape(r, radius).into(),
+        egui::Shape::Rect(egui::epaint::RectShape::new(r, radius, fill, Stroke::new(1.0_f32, edge), egui::StrokeKind::Inside)),
+        egui::Shape::line_segment([pos2(r.left() + radius, y), pos2(r.right() - radius, y)], Stroke::new(1.0_f32, hl)),
+    ]
 }
 
 /// Titel eines Dialogfensters; im klassischen Look weiß und fett auf der blauen Leiste.

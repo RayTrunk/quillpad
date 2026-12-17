@@ -136,7 +136,7 @@ impl App {
             .resizable(true)
             .default_height(170.0)
             .min_height(60.0)
-            .frame(egui::Frame::NONE.fill(c.window).inner_margin(4))
+            .frame(egui::Frame::NONE.fill(c.panel).inner_margin(4))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(t!("results.title")).strong());
@@ -232,7 +232,7 @@ impl App {
             egui::SidePanel::left("folder")
                 .default_width(210.0)
                 .min_width(120.0)
-                .frame(egui::Frame::NONE.fill(c.window).inner_margin(4))
+                .frame(egui::Frame::NONE.fill(c.panel).inner_margin(4))
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(t!("panel.folder")).strong());
@@ -265,7 +265,7 @@ impl App {
                 .default_width(110.0)
                 .min_width(60.0)
                 .max_width(240.0)
-                .frame(egui::Frame::NONE.fill(c.window).inner_margin(2))
+                .frame(egui::Frame::NONE.fill(c.panel).inner_margin(2))
                 .show(ctx, |ui| self.doc_map(ui));
         }
         if self.show_funcs {
@@ -273,7 +273,7 @@ impl App {
             egui::SidePanel::right("funcs")
                 .default_width(190.0)
                 .min_width(110.0)
-                .frame(egui::Frame::NONE.fill(c.window).inner_margin(4))
+                .frame(egui::Frame::NONE.fill(c.panel).inner_margin(4))
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(t!("panel.outline")).strong());

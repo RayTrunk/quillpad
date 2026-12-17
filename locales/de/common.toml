@@ -6,6 +6,8 @@ language = "Sprache:"
 language_system = "Systemsprache ({name})"
 
 [theme]
+glass_light = "Glas hell"
+glass_dark = "Glas dunkel"
 light = "Hell"
 dark = "Dunkel"
 solarized_light = "Solarized Hell"

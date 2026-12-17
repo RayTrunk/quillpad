@@ -165,6 +165,8 @@ pub struct Chrome {
     pub hover_line: Color32,
     /// Schrift auf hervorgehobenen Einträgen.
     pub hover_text: Color32,
+    /// Füllung der Leisten und Seitenleisten; in Glas durchsichtig über dem Verlauf.
+    pub panel: Color32,
 }
 
 pub fn chrome(t: ThemeId) -> Chrome {
@@ -411,6 +413,25 @@ impl App {
             v.popup_shadow = egui::Shadow::NONE;
             v.extreme_bg_color = Color32::WHITE;
         }
+        if theme.glass() {
+            // Glas: weiche Ecken, schwebende Menüs und Dialoge mit weichem Schatten. Menüs und
+            // Dialoge bleiben deckend, weil darunter lesbarer Text liegen kann.
+            let dark = theme.is_dark();
+            v.panel_fill = Color32::TRANSPARENT;
+            v.window_fill = c.menu;
+            v.menu_corner_radius = 10.into();
+            v.window_corner_radius = 14.into();
+            for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+                w.corner_radius = 6.into();
+            }
+            let a = |x: u8| Color32::from_black_alpha(x);
+            v.window_shadow = egui::Shadow { offset: [0, 10], blur: 32, spread: 0, color: a(if dark { 120 } else { 45 }) };
+            v.popup_shadow = egui::Shadow { offset: [0, 6], blur: 20, spread: 0, color: a(if dark { 100 } else { 35 }) };
+            v.window_stroke = Stroke::new(1.0_f32, if dark { Color32::from_white_alpha(28) } else { a(22) });
+            v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, c.line);
+            v.widgets.active.weak_bg_fill = c.hover_line;
+            v.widgets.open.weak_bg_fill = c.hover;
+        }
         ctx.set_visuals(v);
         let size = if retro { 13.0 } else { 14.0 };
         ctx.style_mut(|s| {
@@ -467,17 +488,37 @@ impl App {
 
     pub fn draw_main(&mut self, ctx: &Context) {
         let c = chrome(self.settings.theme);
+        let glass = self.settings.theme.glass();
+        let dark = self.settings.theme.is_dark();
+        if glass {
+            // Fensterhintergrund: Verlauf unter allen Leisten.
+            theme::glass_background(&ctx.layer_painter(egui::LayerId::background()), ctx.screen_rect(), dark);
+        }
+        let menu_fill = if glass { Color32::TRANSPARENT } else { c.menu };
         egui::TopBottomPanel::top("menu")
-            .frame(egui::Frame::NONE.fill(c.menu).inner_margin(egui::Margin { left: 3, right: 3, top: 2, bottom: 2 }))
+            .frame(egui::Frame::NONE.fill(menu_fill).inner_margin(egui::Margin { left: 3, right: 3, top: 2, bottom: 2 }))
+            .show_separator_line(!glass)
             .show(ctx, |ui| self.menu_bar(ui));
         egui::TopBottomPanel::top("tools")
-            .exact_height(32.0)
-            .frame(egui::Frame::NONE.fill(c.window).inner_margin(egui::Margin { left: 6, right: 4, top: 3, bottom: 3 }))
+            .exact_height(if glass { 36.0 } else { 32.0 })
+            .frame(egui::Frame::NONE.fill(c.panel).inner_margin(egui::Margin { left: 6, right: 4, top: 3, bottom: 3 }))
             .show_separator_line(false)
-            .show(ctx, |ui| self.toolbar(ui));
+            .show(ctx, |ui| {
+                // Glas: schwebende Kapsel genau um die Knöpfe; erst danach bekannt, also nachträglich darunter.
+                let slot = ui.painter().add(egui::Shape::Noop);
+                if glass {
+                    ui.add_space(6.0);
+                }
+                self.toolbar(ui);
+                if glass {
+                    let used = ui.min_rect();
+                    let r = Rect::from_min_max(pos2(used.left() - 4.0, ui.max_rect().top() + 1.0), pos2(used.right() + 6.0, ui.max_rect().bottom() - 1.0));
+                    ui.painter().set(slot, egui::Shape::Vec(theme::glass_shapes(r, r.height() * 0.5, dark)));
+                }
+            });
         egui::TopBottomPanel::bottom("status")
             .exact_height(26.0)
-            .frame(egui::Frame::NONE.fill(c.window))
+            .frame(egui::Frame::NONE.fill(c.panel))
             .show_separator_line(false)
             .show(ctx, |ui| self.status_bar(ui));
         // Suchleiste und Dateisuche liegen als Leisten am Rand, darum vor dem Schreibfeld.
@@ -485,7 +526,7 @@ impl App {
         self.results_panel(ctx);
         self.side_panels(ctx);
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(c.window).inner_margin(egui::Margin { left: 5, right: 2, top: 0, bottom: 0 }))
+            .frame(egui::Frame::NONE.fill(c.panel).inner_margin(egui::Margin { left: 5, right: 2, top: 0, bottom: 0 }))
             .show(ctx, |ui| self.draw_panes(ui));
     }
 
@@ -638,7 +679,7 @@ impl App {
         let retro = self.settings.theme.retro();
         let font = FontId::proportional(if retro { 13.0 } else { 13.5 });
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, c.window);
+        painter.rect_filled(rect, 0.0, c.panel);
         let labels = [crate::t!("table.view_text"), crate::t!("table.view_table")];
         let widths: Vec<f32> = labels
             .iter()
@@ -683,9 +724,11 @@ impl App {
     fn tab_bar(&mut self, ui: &mut Ui, pane: usize, rect: Rect) {
         let c = chrome(self.settings.theme);
         let retro = self.settings.theme.retro();
+        let glass = self.settings.theme.glass();
+        let dark = self.settings.theme.is_dark();
         let font = FontId::proportional(if self.settings.theme.retro() { 13.0 } else { 14.0 });
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 0.0, c.window);
+        painter.rect_filled(rect, 0.0, c.panel);
         let ctx = ui.ctx().clone();
         let scroll_w = 46.0;
         let names: Vec<(String, bool, bool, u64)> = self.panes[pane]
@@ -734,14 +777,24 @@ impl App {
             let id = ui.id().with(("tab", *uid));
             let resp = ui.interact(tr.intersect(bar), id, Sense::click_and_drag());
             let hover_tab = pointer.is_some_and(|p| tr.contains(p));
-            let fill = if is_active {
-                c.tab_active
-            } else if hover_tab {
-                c.tab_inactive.gamma_multiply(1.1)
+            if glass {
+                // Glas: aktiver Tab als schwebende Pille, die anderen nur beim Überfahren getönt.
+                let pill = Rect::from_min_max(pos2(tr.left() + 1.0, rect.top() + 3.0), pos2(tr.right() - 1.0, rect.bottom() - 3.0));
+                if is_active {
+                    tp.extend(theme::glass_shapes(pill, 8.0, dark));
+                } else if hover_tab {
+                    tp.rect_filled(pill, 8.0, c.hover.gamma_multiply(0.6));
+                }
             } else {
-                c.tab_inactive
-            };
-            tp.rect_filled(tr, 0.0, fill);
+                let fill = if is_active {
+                    c.tab_active
+                } else if hover_tab {
+                    c.tab_inactive.gamma_multiply(1.1)
+                } else {
+                    c.tab_inactive
+                };
+                tp.rect_filled(tr, 0.0, fill);
+            }
             if retro {
                 // Karteireiter: links und oben hell, rechts Schatten, unten offen.
                 let (l, t, r, b) = (tr.left() + 0.5, tr.top() + 0.5, tr.right() - 0.5, tr.bottom());
@@ -749,7 +802,7 @@ impl App {
                 tp.line_segment([pos2(l, t), pos2(r, t)], Stroke::new(1.0_f32, theme::W98_WHITE));
                 tp.line_segment([pos2(r, t), pos2(r, b)], Stroke::new(1.0_f32, theme::W98_DARK));
                 tp.line_segment([pos2(r - 1.0, t + 1.0), pos2(r - 1.0, b)], Stroke::new(1.0_f32, theme::W98_SHADOW));
-            } else if is_active {
+            } else if is_active && !glass {
                 // Akzent unten in der Farbe des Designs.
                 tp.rect_filled(Rect::from_min_max(pos2(tr.left(), tr.bottom() - 2.0), tr.max), 0.0, c.accent);
             }
@@ -1371,7 +1424,7 @@ impl App {
         let c = chrome(theme_id);
         let retro = theme_id.retro();
         let rect = ui.max_rect();
-        if !retro {
+        if !retro && !theme_id.glass() {
             ui.painter().line_segment([pos2(rect.left(), rect.top()), pos2(rect.right(), rect.top())], Stroke::new(1.0_f32, c.line));
         }
         let csv = self.csv_status();
