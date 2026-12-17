@@ -255,7 +255,7 @@ pub struct App {
     pub speller: crate::spell::Speller,
     pub spell_menu: Option<SpellMenu>,
     /// Laufender Wörterbuch-Import (prüft das Wörterbuch im Hintergrund).
-    import_job: Option<std::sync::mpsc::Receiver<Result<String, crate::spell::ImportError>>>,
+    pub import_job: Option<std::sync::mpsc::Receiver<Result<String, crate::spell::ImportError>>>,
     pub metrics: Option<Metrics>,
     pub rebuild_metrics: bool,
     pub style_dirty: bool,
@@ -1742,6 +1742,9 @@ Leim;3;
 
     /// Wörterbuch importieren: Dateiauswahl, dann `start_import`.
     fn import_dictionary(&mut self) {
+        if self.refuse_second_import() {
+            return;
+        }
         if self.storage.is_none() {
             self.message(&crate::t!("spell.import"), crate::spell::ImportError::NoStorage.message());
             return;
@@ -1753,7 +1756,18 @@ Leim;3;
 
     /// Importiert `src` im Hintergrund (das Prüfen des Wörterbuchs dauert); bis dahin steht
     /// „wird geprüft“ da, danach das Ergebnis.
+    /// Läuft schon ein Import, gibt es nur die Meldung: ein zweiter würde den ersten überschreiben.
+    fn refuse_second_import(&mut self) -> bool {
+        if self.import_job.is_some() {
+            self.message(&crate::t!("spell.import"), crate::t!("spell.import_running"));
+        }
+        self.import_job.is_some()
+    }
+
     pub fn start_import(&mut self, src: PathBuf) {
+        if self.refuse_second_import() {
+            return;
+        }
         let title = crate::t!("spell.import");
         let Some(dir) = self.storage.as_ref().map(|s| s.dir.clone()) else {
             self.message(&title, crate::spell::ImportError::NoStorage.message());

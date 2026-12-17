@@ -2795,6 +2795,27 @@ fn format_invalid_xml_with_umlauts_counts_chars() {
 }
 
 #[test]
+fn second_dictionary_import_is_refused_while_one_runs() {
+    let mut r = Rig::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    r.app.import_job = Some(rx);
+    r.app.start_import(std::path::PathBuf::from("zweites.xpi"));
+    match &r.app.dialog {
+        Some(crate::app::Dialog::Message { text, .. }) => assert_eq!(text, "Es läuft bereits ein Import. Bitte warten, bis er fertig ist."),
+        _ => panic!("Meldung erwartet"),
+    }
+    r.app.dialog = None;
+    // Der erste Import läuft weiter und sein Ergebnis kommt an.
+    tx.send(Ok("xx-YY".to_string())).unwrap();
+    r.frames(2);
+    match &r.app.dialog {
+        Some(crate::app::Dialog::Message { text, .. }) => assert!(text.contains("xx-YY"), "{text}"),
+        _ => panic!("Ergebnis erwartet"),
+    }
+    assert!(r.app.import_job.is_none());
+}
+
+#[test]
 fn autosave_after_pause_writes_file_and_keeps_undo() {
     let dir = temp_dir("autosave");
     let f = dir.join("a.txt");
