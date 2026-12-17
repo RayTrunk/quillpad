@@ -147,7 +147,8 @@ pub fn clip_items(ui: &mut Ui, s: &CmdState) -> Option<ClipCmd> {
         if c == ClipCmd::SelectAll {
             ui.separator();
         }
-        let b = Button::new(c.label()).shortcut_text(crate::i18n::keys(&crate::keymap::effective(c.keys())));
+        // Die Tabelle behandelt diese Tasten selbst, die Kürzeltabelle ändert sie nicht.
+        let b = Button::new(c.label()).shortcut_text(crate::i18n::keys(c.keys()));
         if ui.add_enabled(s.clip_enabled(c), b).clicked() {
             picked = Some(c);
             ui.close_menu();

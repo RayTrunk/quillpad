@@ -109,12 +109,16 @@ pub fn from_event(key: Key, m: Modifiers) -> Option<Combo> {
     (key != Key::Escape && modifier_ok(c)).then_some(c)
 }
 
-/// Kombinationen, die als Ausschneiden, Kopieren oder Einfügen ankommen.
+/// Kombinationen, die egui als Ausschneiden, Kopieren oder Einfügen meldet, ohne Tastenereignis
+/// (auch mit weiteren Umschalttasten). Strg+Umschalt+Entf ist ausgenommen: Das erkennt die
+/// Kürzeltabelle am Tastaturzustand.
 pub fn reserved(c: Combo) -> bool {
-    matches!(
-        (c.ctrl, c.shift, c.alt, c.key),
-        (true, _, false, Key::C | Key::X | Key::V) | (false, true, false, Key::Delete | Key::Insert) | (true, false, false, Key::Insert)
-    )
+    match c.key {
+        Key::C | Key::X | Key::V => c.ctrl,
+        Key::Insert => c.ctrl || c.shift,
+        Key::Delete => c.shift && !(c.ctrl && !c.alt),
+        _ => false,
+    }
 }
 
 /// Kennung eines Eintrags: seine Standardkombination, Tabellenkürzel mit „table:“ davor.
@@ -190,6 +194,27 @@ mod tests {
         assert!(from_event(Key::F8, Modifiers::NONE).is_some());
         assert!(reserved(parse("Ctrl+Shift+V").unwrap()));
         assert!(!reserved(parse("Ctrl+Shift+D").unwrap()));
+    }
+
+    #[test]
+    fn clipboard_combinations_with_extra_modifiers_are_reserved() {
+        for s in ["Ctrl+X", "Ctrl+Alt+C", "Ctrl+Shift+Ins", "Ctrl+Ins", "Shift+Ins", "Alt+Shift+Ins", "Shift+Del", "Alt+Shift+Del", "Ctrl+Alt+Shift+Del"] {
+            assert!(reserved(parse(s).unwrap()), "{s}");
+        }
+        for s in ["Ctrl+Shift+Del", "Ctrl+Del", "Alt+C", "Alt+Ins"] {
+            assert!(!reserved(parse(s).unwrap()), "{s}");
+        }
+    }
+
+    #[test]
+    fn default_shortcuts_never_compete() {
+        let all = crate::ui_chrome::shortcuts();
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                let clash = !a.fixed && !b.fixed && a.competes_with(b) && parse(a.default_keys) == parse(b.default_keys);
+                assert!(!clash, "{} / {}", a.id(), b.id());
+            }
+        }
     }
 
     #[test]

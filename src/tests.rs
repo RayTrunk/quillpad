@@ -2954,12 +2954,34 @@ fn reserved_and_bare_keys_are_refused() {
 }
 
 #[test]
-fn table_and_general_shortcuts_may_share_a_combination() {
+fn table_shortcut_may_share_only_with_editor_only_commands() {
     let mut r = Rig::new();
-    assert!(r.app.assign_shortcut("table:Ctrl+Shift+L", "Ctrl+Shift+F").is_ok(), "Tabelle und allgemein überschneiden sich nicht");
-    assert!(matches!(r.app.assign_shortcut("table:Ctrl+Enter", "Ctrl+Shift+F"), Err(crate::keymap::AssignError::Conflict(o)) if o == "table:Ctrl+Shift+L"));
-    assert_eq!(crate::keymap::effective_table("Ctrl+Shift+L"), "Ctrl+Shift+F");
-    assert_eq!(crate::keymap::effective("Ctrl+Shift+F"), "Ctrl+Shift+F");
+    let dir = open_csv(&mut r, "tblshare", "t.csv", "a,b
+1,2
+");
+    // Strg+J verbindet Zeilen nur im Schreibfeld; in der Tabelle darf es eine Zeile anfügen.
+    assert!(r.app.assign_shortcut("table:Ctrl+Enter", "Ctrl+J").is_ok());
+    r.key(Key::J, Modifiers::CTRL);
+    assert_eq!(r.text(), "a,b
+1,2
+,
+", "in der Tabelle wirkt das Tabellenkürzel");
+    assert_eq!(r.app.panes[0].tabs.len(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn table_shortcut_and_general_command_that_reaches_the_table_conflict() {
+    use crate::keymap::AssignError;
+    let mut r = Rig::new();
+    assert!(matches!(r.app.assign_shortcut("table:Ctrl+Shift+L", "Ctrl+Shift+F"), Err(AssignError::Conflict(o)) if o == "Ctrl+Shift+F"));
+    assert!(matches!(r.app.assign_shortcut("Ctrl+N", "Ctrl+Enter"), Err(AssignError::Conflict(o)) if o == "table:Ctrl+Enter"));
+    assert!(matches!(r.app.assign_shortcut("table:Ctrl+Enter", "Ctrl+Shift+L"), Err(AssignError::Conflict(o)) if o == "table:Ctrl+Shift+L"));
+    assert!(r.app.settings.keys.is_empty());
+    // Zurücksetzen fragt ebenso nach, wenn ein allgemeiner Befehl den Standard belegt.
+    r.app.force_assign_shortcut("table:Ctrl+Enter", "Ctrl+Alt+E");
+    r.app.assign_shortcut("Ctrl+N", "Ctrl+Enter").unwrap();
+    assert!(matches!(r.app.reset_shortcut("table:Ctrl+Enter"), Err(AssignError::Conflict(o)) if o == "Ctrl+N"));
 }
 
 #[test]
@@ -3004,6 +3026,18 @@ fn recording_a_taken_combination_asks_and_bare_keys_leave_a_note() {
         let Some(crate::app::Dialog::Shortcuts(k)) = &r.app.dialog else { panic!() };
         assert!(k.note.as_deref().is_some_and(|n| n.contains("Strg+C")), "{:?}", k.note);
     }
+    // Umschalt+Einfg mit Alt kommt als „Einfügen“ ohne Taste; der Hinweis nennt die Kombination.
+    r.frame_mods(vec![Event::Paste("x".into())], Modifiers::ALT | Modifiers::SHIFT);
+    {
+        let Some(crate::app::Dialog::Shortcuts(k)) = &r.app.dialog else { panic!() };
+        assert!(k.note.as_deref().is_some_and(|n| n.starts_with("Alt+Umschalt+Einfg ")), "{:?}", k.note);
+    }
+    r.frame_mods(vec![Event::Copy], Modifiers::CTRL | Modifiers::SHIFT);
+    {
+        let Some(crate::app::Dialog::Shortcuts(k)) = &r.app.dialog else { panic!() };
+        assert!(k.note.as_deref().is_some_and(|n| n.contains("Strg+Umschalt+Einfg")), "{:?}", k.note);
+    }
+    assert_eq!(r.text(), "", "nichts eingefügt");
     r.key(Key::O, Modifiers::CTRL);
     let Some(crate::app::Dialog::Shortcuts(k)) = &r.app.dialog else { panic!() };
     let c = k.conflict.as_ref().expect("Konflikt wird gezeigt");

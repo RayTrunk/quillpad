@@ -203,6 +203,17 @@ impl Shortcut {
         Shortcut { default_keys, keys, label, combo, editor_only, table_only, fixed, action }
     }
 
+    /// Könnten beide Einträge mit derselben Kombination an derselben Stelle ankommen? Zwei
+    /// allgemeine oder zwei Tabellenkürzel immer; ein Tabellenkürzel und ein allgemeines nur, wenn
+    /// das allgemeine nicht aufs Schreibfeld beschränkt ist (dann gälte es auch in der Tabelle).
+    pub fn competes_with(&self, other: &Shortcut) -> bool {
+        if self.table_only == other.table_only {
+            return true;
+        }
+        let general = if self.table_only { other } else { self };
+        !general.editor_only
+    }
+
     /// Kennung für Einstellungen und Konflikte, siehe `keymap::id`.
     pub fn id(&self) -> String {
         keymap::id(self.default_keys, self.table_only)
@@ -495,7 +506,7 @@ impl App {
                 // Unter Windows kommt Strg+Umschalt+Entf als „Ausschneiden“ an (Umschalt+Entf),
                 // genau wie Strg+Umschalt+X; nur der Tastaturzustand verrät, dass es Entf war.
                 // In der Zellbearbeitung gehört Ausschneiden dem Eingabefeld.
-                if matches!(e, egui::Event::Cut) && mods.ctrl && mods.shift && delete_held() {
+                if matches!(e, egui::Event::Cut) && mods.ctrl && mods.shift && !mods.alt && delete_held() {
                     let ctrl_shift_del = Combo { ctrl: true, shift: true, alt: false, key: Key::Delete };
                     let hit = table.iter().find(|s| s.combo == Some(ctrl_shift_del) && applies(s) && !(s.table_only && table_editing));
                     if let Some(s) = hit {
@@ -537,7 +548,7 @@ impl App {
             let reserved = |keys: &str| crate::t!("keys.reserved", keys = crate::i18n::keys(keys));
             // Strg+Umschalt+Entf kommt unter Windows als „Ausschneiden“ an, siehe handle_shortcuts.
             let combo = match e {
-                Event::Cut if ctrl && mods.shift && delete_held() => Some(Combo { ctrl: true, shift: true, alt: false, key: Key::Delete }),
+                Event::Cut if ctrl && mods.shift && !mods.alt && delete_held() => Some(Combo { ctrl: true, shift: true, alt: false, key: Key::Delete }),
                 Event::Key { key: Key::Escape, pressed: true, .. } => {
                     self.keys_ui(|k| {
                         k.recording = None;
@@ -552,19 +563,20 @@ impl App {
                         continue;
                     }
                 },
-                Event::Cut => {
-                    let keys = if ctrl { if mods.shift { "Ctrl+Shift+X" } else { "Ctrl+X" } } else { "Shift+Del" };
-                    self.keys_ui(|k| k.note = Some(reserved(keys)));
-                    continue;
-                }
-                Event::Copy => {
-                    let keys = if mods.shift && ctrl { "Ctrl+Shift+C" } else { "Ctrl+C" };
-                    self.keys_ui(|k| k.note = Some(reserved(keys)));
-                    continue;
-                }
-                Event::Paste(_) => {
-                    let keys = if ctrl { if mods.shift { "Ctrl+Shift+V" } else { "Ctrl+V" } } else { "Shift+Ins" };
-                    self.keys_ui(|k| k.note = Some(reserved(keys)));
+                // egui meldet diese Kombinationen ohne Taste; die Taste wird aus den gehaltenen
+                // Umschalttasten erschlossen. Strg(+…)+C und Strg(+…)+Einfg kommen beide als „Kopieren“.
+                Event::Cut | Event::Copy | Event::Paste(_) => {
+                    // Kopieren kommt nur mit Strg (oder von einer eigenen Kopiertaste).
+                    let ctrl = ctrl || matches!(e, Event::Copy);
+                    let pre = |key: &str| keymap::text(Combo { ctrl, shift: mods.shift, alt: mods.alt, key: Key::from_name(key).unwrap_or(Key::C) });
+                    let keys = match (&e, ctrl) {
+                        (Event::Cut, true) => reserved(&pre("X")),
+                        (Event::Cut, false) => reserved(&pre("Delete")),
+                        (Event::Copy, _) => crate::t!("keys.reserved", keys = format!("{} / {}", crate::i18n::keys(&pre("C")), crate::i18n::keys(&pre("Insert")))),
+                        (_, true) => reserved(&pre("V")),
+                        (_, false) => reserved(&pre("Insert")),
+                    };
+                    self.keys_ui(|k| k.note = Some(keys));
                     continue;
                 }
                 _ => None,

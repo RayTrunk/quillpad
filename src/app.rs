@@ -2076,14 +2076,14 @@ Leim;3;
 
 /// Tastenkürzel ändern. `id` ist die Kennung eines Eintrags der Kürzeltabelle (`keymap::id`).
 impl App {
-    /// Legt `keys` auf den Eintrag `id`. Gehört die Kombination schon einem anderen Eintrag
-    /// derselben Gruppe (allgemein oder Tabelle), bleibt alles, wie es war.
+    /// Legt `keys` auf den Eintrag `id`. Gehört die Kombination schon einem Eintrag, der an derselben
+    /// Stelle ankäme (`Shortcut::competes_with`), bleibt alles, wie es war.
     pub fn assign_shortcut(&mut self, id: &str, keys: &str) -> Result<(), crate::keymap::AssignError> {
         use crate::keymap::AssignError;
         let table = crate::ui_chrome::shortcuts();
         let me = table.iter().find(|s| s.id() == id && !s.fixed).ok_or(AssignError::Fixed)?;
         let combo = crate::keymap::check(keys)?;
-        let taken = table.iter().find(|o| !o.fixed && o.table_only == me.table_only && o.id() != id && crate::keymap::parse(&o.keys) == Some(combo));
+        let taken = table.iter().find(|o| !o.fixed && o.id() != id && me.competes_with(o) && crate::keymap::parse(&o.keys) == Some(combo));
         if let Some(o) = taken {
             return Err(AssignError::Conflict(o.id()));
         }
