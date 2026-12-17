@@ -87,6 +87,8 @@ pub struct Palette {
     pub diff_chg: Color32,
     /// Vergleich: geänderte Wörter innerhalb geänderter Zeilen.
     pub diff_word: Color32,
+    /// Wellenlinie unter unbekannten Wörtern.
+    pub spell: Color32,
 }
 
 impl Palette {
@@ -114,6 +116,7 @@ impl Palette {
             diff_del: Color32::from_rgb(0xFB, 0xE1, 0xE1),
             diff_chg: Color32::from_rgb(0xFF, 0xF1, 0xC2),
             diff_word: Color32::from_rgb(0xE9, 0xD4, 0x8A),
+            spell: Color32::from_rgb(0xD0, 0x30, 0x30),
         }
     }
     pub fn dark() -> Palette {
@@ -140,6 +143,7 @@ impl Palette {
             diff_del: Color32::from_rgb(0x4A, 0x25, 0x27),
             diff_chg: Color32::from_rgb(0x45, 0x40, 0x1F),
             diff_word: Color32::from_rgb(0x61, 0x4F, 0x13),
+            spell: Color32::from_rgb(0xF0, 0x70, 0x70),
         }
     }
 }
@@ -412,6 +416,8 @@ pub struct Decor {
     pub line_bg: Vec<(std::ops::Range<usize>, Color32)>,
     /// Zeichenbereiche (absolute Zeichenindizes) mit Hintergrund.
     pub char_bg: Vec<(std::ops::Range<usize>, Color32)>,
+    /// Zeichenbereiche (von, bis; absolute Zeichenindizes) mit Wellenlinie (Rechtschreibung).
+    pub squiggles: Vec<(usize, usize)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -447,6 +453,8 @@ pub struct View {
     pub uid: u64,
     /// Tabellenansicht dieses Tabs; `None` = Textansicht.
     pub table: Option<Box<crate::ui_table::TableState>>,
+    /// Im letzten Bild gezeichnete Dokumentzeilen (für die Rechtschreibprüfung).
+    pub last_lines: std::ops::Range<usize>,
     drag_anchor: Option<Sel>,
     gutter_drag: Option<usize>,
     scroll_drag: Option<f32>,
@@ -475,6 +483,7 @@ impl View {
             max_x: 0.0,
             uid: VIEW_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             table: None,
+            last_lines: 0..0,
             drag_anchor: None,
             gutter_drag: None,
             scroll_drag: None,
@@ -675,6 +684,28 @@ const SCROLL_W: f32 = 16.0;
 /// Takt des blinkenden Cursors (Windows-Standard 530 ms) und seine Breite.
 const CARET_BLINK_SECS: f64 = 0.53;
 const CARET_WIDTH: f32 = 1.0;
+
+/// Zickzacklinie von `x0` bis `x1`: untere Spitzen auf `bottom`, Höhe 1,5 px, Periode 4 px.
+fn squiggle(painter: &egui::Painter, x0: f32, x1: f32, bottom: f32, color: Color32) {
+    const AMP: f32 = 1.5;
+    const HALF: f32 = 2.0;
+    if x1 - x0 < 1.0 {
+        return;
+    }
+    let mut pts = Vec::with_capacity(((x1 - x0) / HALF) as usize + 2);
+    pts.push(pos2(x0, bottom));
+    for k in 1.. {
+        let (x, y) = (x0 + k as f32 * HALF, if k % 2 == 1 { bottom - AMP } else { bottom });
+        if x >= x1 {
+            // Letztes Stück anteilig, damit die Linie genau am Wortende aufhört.
+            let p = pts[pts.len() - 1];
+            pts.push(pos2(x1, p.y + (y - p.y) * (x1 - p.x) / HALF));
+            break;
+        }
+        pts.push(pos2(x, y));
+    }
+    painter.add(egui::Shape::line(pts, Stroke::new(1.0_f32, color)));
+}
 
 pub fn show(ui: &mut Ui, doc: &mut Document, v: &mut View, o: &EdOpts, m: &mut Metrics, pal: &Palette, decor: &Decor) -> (EditorOut, egui::Response) {
     let mut out = EditorOut { zoom: 1.0, ..Default::default() };
@@ -1224,6 +1255,16 @@ pub fn show(ui: &mut Ui, doc: &mut Document, v: &mut View, o: &EdOpts, m: &mut M
             run.push(*c);
         }
         flush(&mut run, run_x, run_color, run_bold);
+
+        // Wellenlinien unter unbekannten Wörtern
+        if !decor.squiggles.is_empty() {
+            let idx = decor.squiggles.partition_point(|sq| sq.1 <= abs_start);
+            for &(a, b) in decor.squiggles[idx..].iter().take_while(|sq| sq.0 < abs_end) {
+                let x0 = origin_x + col_x(a.max(abs_start) - line_start);
+                let x1 = origin_x + col_x(b.min(abs_end) - line_start);
+                squiggle(&clip_text, x0, x1, r.y + m.line_h - 2.0, pal.spell);
+            }
+        }
 
         // Zeilenende-Zeichen
         if o.show_eol && r.line + 1 < lines && r.end == s.chars().count() {

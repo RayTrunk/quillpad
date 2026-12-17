@@ -61,3 +61,10 @@ next = "Différence suivante"
 prev = "Différence précédente"
 status = "Différence {n} sur {m}"
 none = "Aucune différence"
+
+[spell]
+menu_check = "Vérifier l’orthographe"
+menu_lang = "Langue de l’orthographe"
+lang_de = "Allemand (Allemagne)"
+lang_en = "Anglais (États-Unis)"
+lang_fr = "Français (France)"

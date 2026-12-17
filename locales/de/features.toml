@@ -61,3 +61,10 @@ next = "Nächster Unterschied"
 prev = "Voriger Unterschied"
 status = "Unterschied {n} von {m}"
 none = "Keine Unterschiede"
+
+[spell]
+menu_check = "Rechtschreibung prüfen"
+menu_lang = "Sprache der Rechtschreibung"
+lang_de = "Deutsch (Deutschland)"
+lang_en = "Englisch (USA)"
+lang_fr = "Französisch (Frankreich)"

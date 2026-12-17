@@ -1,11 +1,13 @@
 //! Rechtschreibprüfung: Hunspell-Wörterbücher laden, Wörter zerlegen, prüfen, vorschlagen.
 //! Geladen wird beim ersten Bedarf in einem Hintergrund-Thread; die Oberfläche wartet nie.
-// Task 9 und 10 hängen Zeilencache, Wellenlinien und Kontextmenü an.
-#![cfg_attr(not(test), allow(dead_code))]
+//! Geprüft werden nur die sichtbaren Zeilen, mit Zeitbudget und Zeilencache.
 
+use crate::doc::{DocId, Document};
 use crate::i18n::Lang;
 use spellbook::Dictionary;
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
@@ -16,6 +18,31 @@ pub const BUILTIN: [&str; 3] = ["de-DE", "en-US", "fr-FR"];
 
 /// Ab so vielen Einträgen wird der Wortcache einer Sprache geleert.
 const CACHE_LIMIT: usize = 50_000;
+/// Ab so vielen Einträgen wird der Zeilencache eines Dokuments geleert.
+const LINE_CACHE_LIMIT: usize = 20_000;
+/// Längere Zeilen werden nicht geprüft (wie bei der Färbung).
+const MAX_LINE: usize = 20_000;
+
+/// Ob die Rechtschreibung in diesem Dokument prüft: von Hand geschaltet, sonst nur in
+/// Klartext und Markdown. Große Dateien nie.
+pub fn spell_enabled(d: &Document) -> bool {
+    !d.large && d.spell.unwrap_or(d.csv.is_none() && matches!(d.hl.language.as_deref(), None | Some("Markdown")))
+}
+
+/// Sprache der Rechtschreibung eines Dokuments: von Hand gewählt, sonst die der Oberfläche.
+pub fn doc_code(d: &Document) -> String {
+    d.spell_lang.clone().unwrap_or_else(|| default_code(crate::i18n::lang()).to_string())
+}
+
+/// Ergebnisse je Zeile eines Dokuments, gültig für eine Sprache und einen Stand der Wortlisten.
+struct LineCache {
+    code: String,
+    epoch: u64,
+    /// Hash aus Zeilentext und geprüften Bereichen -> Fehlerstellen (Zeichen in der Zeile).
+    lines: HashMap<u64, Vec<(usize, usize)>>,
+    /// Fehlerstellen der zuletzt geprüften sichtbaren Zeilen (absolute Zeichenindizes).
+    marks: Vec<(usize, usize)>,
+}
 
 /// `.aff` und `.dic` eines mitgelieferten Wörterbuchs (UTF-8).
 fn builtin_files(code: &str) -> Option<(&'static [u8], &'static [u8])> {
@@ -158,6 +185,7 @@ pub struct Speller {
     personal: Vec<String>,
     ignored: HashSet<String>,
     caches: HashMap<String, HashMap<String, bool>>,
+    lines: HashMap<DocId, LineCache>,
     /// Zählt jede Änderung an Wortliste und Ignorierliste; Zeilencaches vergleichen damit.
     pub epoch: u64,
 }
@@ -171,6 +199,7 @@ impl Speller {
             personal: Vec::new(),
             ignored: HashSet::new(),
             caches: HashMap::new(),
+            lines: HashMap::new(),
             epoch: 0,
         };
         if let Some(dir) = s.dict_dir() {
@@ -194,6 +223,7 @@ impl Speller {
     }
 
     /// Setzt ein fertiges Wörterbuch ein (Tests und Import).
+    #[cfg_attr(not(test), allow(dead_code))] // Import folgt mit Task 10.
     pub fn insert_dictionary(&mut self, code: &str, d: Dictionary) {
         let mut arc = Arc::new(d);
         self.apply_personal(&mut arc);
@@ -261,6 +291,7 @@ impl Speller {
     }
 
     /// Wartet höchstens `timeout`, bis das Wörterbuch geladen ist (für Tests).
+    #[cfg(test)]
     pub fn wait_ready(&mut self, code: &str, timeout: Duration) -> bool {
         let t0 = Instant::now();
         loop {
@@ -300,6 +331,7 @@ impl Speller {
     }
 
     /// Bis zu `max` Vorschläge; leer, solange das Wörterbuch nicht bereit ist.
+    #[cfg_attr(not(test), allow(dead_code))] // Kontextmenü folgt mit Task 10.
     pub fn suggest(&mut self, code: &str, word: &str, max: usize) -> Vec<String> {
         if !self.ready(code) {
             return Vec::new();
@@ -314,6 +346,7 @@ impl Speller {
     }
 
     /// Nimmt ein Wort dauerhaft in die persönliche Wortliste auf.
+    #[cfg_attr(not(test), allow(dead_code))] // Kontextmenü folgt mit Task 10.
     pub fn add_personal(&mut self, word: &str) {
         let word = word.trim();
         if word.is_empty() || word.contains(|c: char| c == '/' || c.is_whitespace()) {
@@ -335,12 +368,102 @@ impl Speller {
     }
 
     /// Gilt nur für diese Sitzung.
+    #[cfg_attr(not(test), allow(dead_code))] // Kontextmenü folgt mit Task 10.
     pub fn ignore(&mut self, word: &str) {
         self.ignored.insert(word.to_string());
         self.caches.clear();
         self.epoch += 1;
     }
 
+    /// Prüft die Zeilen `lines` von `d` und merkt sich die Fehlerstellen für `marks`.
+    /// Ohne Sprache und in Markdown zählt die ganze Zeile, sonst nur Kommentare und
+    /// Zeichenketten aus der Färbung. Bereits geprüfte Zeilen kommen aus dem Cache, neue
+    /// nur, solange `budget` reicht. false = noch nicht alles geprüft (Wörterbuch lädt,
+    /// Färbung fehlt oder Zeit um), später weiter.
+    pub fn check_visible(&mut self, d: &Document, code: &str, lines: Range<usize>, budget: Duration) -> bool {
+        let t0 = Instant::now();
+        let ready = self.ready(code);
+        let epoch = self.epoch;
+        let mut cache = self
+            .lines
+            .remove(&d.id)
+            .filter(|c| c.code == code && c.epoch == epoch)
+            .unwrap_or_else(|| LineCache { code: code.to_string(), epoch, lines: HashMap::new(), marks: Vec::new() });
+        if cache.lines.len() > LINE_CACHE_LIMIT {
+            cache.lines.clear();
+        }
+        let whole = matches!(d.hl.language.as_deref(), None | Some("Markdown"));
+        let total = d.lines();
+        let mut done = true;
+        let mut marks = Vec::new();
+        for l in lines.start.min(total)..lines.end.min(total) {
+            let line = d.text.line(l);
+            if line.len_chars() > MAX_LINE {
+                continue;
+            }
+            let mut cs: Vec<char> = line.chars().collect();
+            while cs.last().is_some_and(|c| *c == '\n' || *c == '\r') {
+                cs.pop();
+            }
+            let segments = if whole {
+                std::iter::once(0..cs.len()).collect()
+            } else {
+                let Some(spans) = d.hl.spans(l) else {
+                    done = false;
+                    continue;
+                };
+                prose_segments(&spans, cs.len())
+            };
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            cs.hash(&mut h);
+            segments.hash(&mut h);
+            let key = h.finish();
+            let start = d.text.line_to_char(l);
+            if let Some(found) = cache.lines.get(&key) {
+                marks.extend(found.iter().map(|(a, b)| (start + a, start + b)));
+                continue;
+            }
+            if !ready || t0.elapsed() > budget {
+                done = false;
+                continue;
+            }
+            match self.check_line(code, &cs, &segments) {
+                Some(found) => {
+                    marks.extend(found.iter().map(|(a, b)| (start + a, start + b)));
+                    cache.lines.insert(key, found);
+                }
+                None => done = false,
+            }
+        }
+        cache.marks = marks;
+        if self.lines.len() >= 64 {
+            self.lines.clear();
+        }
+        self.lines.insert(d.id, cache);
+        done
+    }
+
+    /// Fehlerstellen der zuletzt mit `check_visible` geprüften Zeilen (absolute Zeichenindizes).
+    pub fn marks(&self, doc: DocId) -> Vec<(usize, usize)> {
+        self.lines.get(&doc).map(|c| c.marks.clone()).unwrap_or_default()
+    }
+
+    /// Unbekannte Wörter in den Bereichen `segments` der Zeile; None, solange ein Wort offen bleibt.
+    fn check_line(&mut self, code: &str, cs: &[char], segments: &[Range<usize>]) -> Option<Vec<(usize, usize)>> {
+        let mut out = Vec::new();
+        for seg in segments {
+            let text: String = cs[seg.clone()].iter().collect();
+            for (a, b) in words(&text) {
+                let word: String = cs[seg.start + a..seg.start + b].iter().collect();
+                if !self.correct(code, &word)? {
+                    out.push((seg.start + a, seg.start + b));
+                }
+            }
+        }
+        Some(out)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))] // Kontextmenü folgt mit Task 10.
     fn save_personal(&self) {
         let Some(dir) = self.dict_dir() else { return };
         let _ = std::fs::create_dir_all(&dir);
@@ -348,6 +471,23 @@ impl Speller {
         text.push('\n');
         let _ = std::fs::write(dir.join("personal.txt"), text);
     }
+}
+
+/// Zusammenhängende Bereiche mit `prose` (Zeichen in der Zeile, höchstens bis `len`).
+fn prose_segments(spans: &[crate::highlight::Span], len: usize) -> Vec<Range<usize>> {
+    let mut out: Vec<Range<usize>> = Vec::new();
+    let mut i = 0;
+    for s in spans {
+        let end = (i + s.chars as usize).min(len);
+        if s.prose && i < end {
+            match out.last_mut() {
+                Some(last) if last.end == i => last.end = end,
+                _ => out.push(i..end),
+            }
+        }
+        i = end;
+    }
+    out
 }
 
 /// Liest `.aff`/`.dic` (beliebige Kodierung) und baut das Wörterbuch.
@@ -468,5 +608,56 @@ mod tests {
         assert_eq!(to_utf8(b"1\nGr\xfc\xdfe\n", Some(b"SET ISO8859-1\n")), "1\nGrüße\n");
         assert_eq!(normalize_code("de_DE"), "de-DE");
         assert_eq!(default_code(Lang::De), "de-DE");
+    }
+
+    fn plain_doc(text: &str) -> crate::doc::Document {
+        crate::doc::Document::new(1, "a".into(), text, crate::fileio::Enc::Utf8, crate::fileio::Eol::Lf)
+    }
+
+    #[test]
+    fn marks_cover_only_unknown_words() {
+        let mut s = tiny();
+        let mut d = plain_doc("Hallo Wellt\nTest Fehlr");
+        assert!(s.check_visible(&d, "xx-TEST", 0..2, Duration::from_secs(1)));
+        assert_eq!(s.marks(d.id), vec![(6, 11), (17, 22)]);
+        d.text = ropey::Rope::from_str("Hallo Welt\nTest Fehlr");
+        assert!(s.check_visible(&d, "xx-TEST", 0..2, Duration::from_secs(1)));
+        assert_eq!(s.marks(d.id), vec![(16, 21)]);
+    }
+
+    #[test]
+    fn code_docs_check_only_comments_and_strings() {
+        let mut s = tiny();
+        let mut d = plain_doc("let wrongg = 1; // Fehlr\n");
+        d.hl.set_language(Some("Rust".into()));
+        assert!(!s.check_visible(&d, "xx-TEST", 0..1, Duration::from_secs(1)), "ohne Färbung nicht fertig");
+        assert!(d.hl.ensure(&d.text, 0, 1, Duration::from_secs(5)));
+        assert!(s.check_visible(&d, "xx-TEST", 0..1, Duration::from_secs(1)));
+        assert_eq!(s.marks(d.id), vec![(19, 24)]);
+    }
+
+    #[test]
+    fn personal_words_invalidate_the_line_cache() {
+        let mut s = tiny();
+        let d = plain_doc("Hallo Wellt");
+        assert!(s.check_visible(&d, "xx-TEST", 0..1, Duration::from_secs(1)));
+        assert_eq!(s.marks(d.id), vec![(6, 11)]);
+        s.ignore("Wellt");
+        assert!(s.check_visible(&d, "xx-TEST", 0..1, Duration::from_secs(1)));
+        assert!(s.marks(d.id).is_empty());
+    }
+
+    #[test]
+    fn spell_is_on_for_prose_and_off_for_code_csv_and_large() {
+        let mut d = plain_doc("x");
+        assert!(spell_enabled(&d));
+        d.hl.set_language(Some("Markdown".into()));
+        assert!(spell_enabled(&d));
+        d.hl.set_language(Some("Rust".into()));
+        assert!(!spell_enabled(&d));
+        d.spell = Some(true);
+        assert!(spell_enabled(&d));
+        d.large = true;
+        assert!(!spell_enabled(&d));
     }
 }

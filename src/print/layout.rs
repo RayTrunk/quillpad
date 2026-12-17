@@ -278,7 +278,7 @@ mod tests {
         let src = [SrcLine {
             number: 1,
             text: "x".repeat(50),
-            spans: vec![crate::highlight::Span { chars: 50, color: Color32::BLACK, bold: true }],
+            spans: vec![crate::highlight::Span { chars: 50, color: Color32::BLACK, bold: true, prose: false }],
         }];
         let runs = &paginate(&src, &opts(), &g, &Fixed)[0].runs;
         let lens: Vec<usize> = runs.iter().map(|r| r.text.chars().count()).collect();
@@ -335,8 +335,8 @@ mod tests {
             number: 1,
             text: "abcdefgh".into(),
             spans: vec![
-                crate::highlight::Span { chars: 3, color: red, bold: false },
-                crate::highlight::Span { chars: 5, color: blue, bold: true },
+                crate::highlight::Span { chars: 3, color: red, bold: false, prose: false },
+                crate::highlight::Span { chars: 5, color: blue, bold: true, prose: false },
             ],
         }];
         let r = &paginate(&src, &opts(), &a4(), &Fixed)[0].runs;
@@ -346,8 +346,8 @@ mod tests {
             number: 1,
             text: "一a".into(),
             spans: vec![
-                crate::highlight::Span { chars: 1, color: red, bold: false },
-                crate::highlight::Span { chars: 1, color: blue, bold: false },
+                crate::highlight::Span { chars: 1, color: red, bold: false, prose: false },
+                crate::highlight::Span { chars: 1, color: blue, bold: false, prose: false },
             ],
         };
         let w = &paginate(&[wide], &opts(), &a4(), &Fixed)[0].runs;

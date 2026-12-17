@@ -160,6 +160,10 @@ pub struct Document {
     pub autosave_skip_rev: Option<u64>,
     pub backup_rev: u64,
     pub backup_file: Option<String>,
+    /// Rechtschreibprüfung von Hand ein/aus; None = Standard je Dokumentart (`spell::spell_enabled`).
+    pub spell: Option<bool>,
+    /// Sprache der Rechtschreibung; None = passend zur Oberflächensprache.
+    pub spell_lang: Option<String>,
 }
 
 impl Document {
@@ -194,6 +198,8 @@ impl Document {
             autosave_skip_rev: None,
             backup_rev: 0,
             backup_file: None,
+            spell: None,
+            spell_lang: None,
         }
     }
 

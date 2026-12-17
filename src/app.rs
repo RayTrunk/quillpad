@@ -120,6 +120,10 @@ pub enum Action {
     ToggleTable,
     /// Markdown-Vorschau in der rechten Hälfte ein- oder ausschalten.
     ToggleMarkdownPreview,
+    /// Rechtschreibprüfung im aktiven Dokument ein- oder ausschalten.
+    ToggleSpell,
+    /// Sprache der Rechtschreibung im aktiven Dokument (Code wie `de-DE`).
+    SetSpellLang(String),
     /// Auswahl „Vergleichen mit …“ öffnen.
     CompareDialog,
     /// Aktives Dokument (links) mit diesem Dokument (rechts) vergleichen.
@@ -217,7 +221,6 @@ pub struct App {
     pub md_preview: Option<crate::ui_preview::Preview>,
     /// Laufender Vergleich zweier Dokumente (links Bereich 0, rechts Bereich 1).
     pub compare: Option<crate::diff::Compare>,
-    #[allow(dead_code)] // Task 9 prüft damit sichtbare Zeilen.
     pub speller: crate::spell::Speller,
     pub metrics: Option<Metrics>,
     pub rebuild_metrics: bool,
@@ -1221,6 +1224,8 @@ Leim;3;
         d.large = self.settings.large_file_enabled && text.len() as u64 >= self.settings.large_file_mb.clamp(1, 4096) << 20;
         d.hl.set_language(if d.large { None } else { t.language.clone() });
         d.hl.manual = t.language_manual;
+        d.spell = t.spell;
+        d.spell_lang = t.spell_lang.clone();
         crate::csv::setup(d);
         d.bookmarks = t.bookmarks.iter().copied().filter(|l| *l < d.lines()).collect();
         Some(id)
@@ -1280,6 +1285,8 @@ Leim;3;
                     top_row: v.top_row,
                     bookmarks: d.bookmarks.iter().copied().collect(),
                     read_only: d.read_only,
+                    spell: d.spell,
+                    spell_lang: d.spell_lang.clone(),
                 });
             }
         }
@@ -1944,6 +1951,11 @@ Leim;3;
                 }
                 self.focus_editor();
             }
+            Action::ToggleSpell => {
+                let d = self.cur_doc_mut();
+                d.spell = Some(!crate::spell::spell_enabled(d));
+            }
+            Action::SetSpellLang(code) => self.cur_doc_mut().spell_lang = Some(code),
             Action::Table(c) => self.table_cmd(c),
             Action::CompareDialog => self.dialog = Some(Dialog::ComparePick { selected: 0 }),
             Action::CompareWith(id) => self.compare_with(id),

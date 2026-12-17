@@ -150,7 +150,7 @@ pub fn src_lines_until(
         let pad = column(&chars, from, tab);
         let mut line_spans = Vec::new();
         if pad > 0 {
-            line_spans.push(Span { chars: pad as u32, color: Color32::BLACK, bold: false });
+            line_spans.push(Span { chars: pad as u32, color: Color32::BLACK, bold: false, prose: false });
         }
         line_spans.extend(cut(&sp, from, to));
         let body: String = chars[from..to.max(from)].iter().collect();

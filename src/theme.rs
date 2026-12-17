@@ -206,7 +206,7 @@ pub fn palette(t: ThemeId) -> Palette {
         caret: rgb(s.fg),
         ..if t.is_dark() { Palette::dark() } else { Palette::light() }
     };
-    match t {
+    let p = match t {
         ThemeId::GlassLight => Palette {
             line_bg: rgb(0xF2F6FC), sel_bg: rgb(0xCCE0FF), gutter_bg: rgb(0xFFFFFF), gutter_fg: rgb(0x9AA3B0),
             margin_bg: rgb(0xF7F9FC), guide: rgb(0xE6EAF0), bookmark: rgb(0x007AFF),
@@ -268,7 +268,8 @@ pub fn palette(t: ThemeId) -> Palette {
             scroll_bg: rgb(0xDFDFDF), scroll_fg: rgb(0xC0C0C0), scroll_bevel: true,
             diff_add: rgb(0xC0FFC0), diff_del: rgb(0xFAD7D7), diff_chg: rgb(0xFFFF80), diff_word: rgb(0xFFFF00), ..base
         },
-    }
+    };
+    Palette { spell: rgb(s.bad), ..p }
 }
 
 /// Farben der Oberfläche um das Schreibfeld.
@@ -435,6 +436,8 @@ mod tests {
                 assert!(contrast(hex(c), hex(p.bg)) >= 1.05 || t == ThemeId::HighContrast && c != p.bg, "{t:?} {name}: kaum sichtbar");
             }
             assert!(p.diff_add != p.diff_del && p.diff_del != p.diff_chg && p.diff_add != p.diff_chg, "{t:?}");
+            let k = contrast(hex(p.spell), hex(p.bg));
+            assert!(k >= 3.0, "{t:?}: Wellenlinie {:06X} hat nur {k:.2}", hex(p.spell));
             // Syntaxfarben bleiben auf den Vergleichsfarben lesbar: mindestens 3, höchstens aber
             // 85 % dessen, was sie auf dem normalen Hintergrund haben (Kommentare in Solarized
             // liegen dort schon unter 3).

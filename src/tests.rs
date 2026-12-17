@@ -3339,3 +3339,81 @@ fn compare_scrolls_related_lines_side_by_side() {
     assert!(top(&r, 0) > 5.0, "links gescrollt: {}", top(&r, 0));
     assert!((top(&r, 1) - (top(&r, 0) + 40.0)).abs() < 0.01, "rechts {} zu links {}", top(&r, 1), top(&r, 0));
 }
+
+/// Kleines Testwörterbuch, das nur „Hallo“ und „Welt“ kennt, für das aktive Dokument.
+fn tiny_speller(r: &mut Rig) {
+    r.app.speller.insert_dictionary("xx-TEST", spellbook::Dictionary::new("SET UTF-8\n", "2\nHallo\nWelt\n").unwrap());
+    r.app.cur_doc_mut().spell_lang = Some("xx-TEST".into());
+}
+
+#[test]
+fn spell_check_underlines_and_toggles() {
+    let mut r = Rig::new();
+    tiny_speller(&mut r);
+    r.set_text("Hallo Wellt");
+    r.frames(3);
+    assert_eq!(r.app.speller.marks(r.app.cur_id()), vec![(6, 11)]);
+    r.act(Action::ToggleSpell);
+    assert_eq!(r.app.cur_doc().spell, Some(false));
+    r.set_text("Hallo Wellt Fehlr");
+    r.frames(2);
+    assert_eq!(r.app.speller.marks(r.app.cur_id()), vec![(6, 11)], "ausgeschaltet wird nicht mehr geprüft");
+    r.act(Action::ToggleSpell);
+    r.frames(2);
+    assert_eq!(r.app.speller.marks(r.app.cur_id()), vec![(6, 11), (12, 17)]);
+}
+
+#[test]
+fn spell_language_can_be_chosen_per_document() {
+    let mut r = Rig::new();
+    r.act(Action::SetSpellLang("fr-FR".into()));
+    assert_eq!(r.app.cur_doc().spell_lang.as_deref(), Some("fr-FR"));
+}
+
+#[test]
+fn large_docs_are_not_spell_checked() {
+    let mut r = Rig::new();
+    tiny_speller(&mut r);
+    r.app.cur_doc_mut().large = true;
+    r.set_text("Hallo Wellt");
+    r.frames(3);
+    assert!(!crate::spell::spell_enabled(r.app.cur_doc()));
+    assert!(r.app.speller.marks(r.app.cur_id()).is_empty());
+}
+
+#[test]
+fn table_view_is_not_spell_checked() {
+    let mut r = Rig::new();
+    let dir = open_csv(&mut r, "spelltbl", "s.csv", "Nmae;Wert\nx;1\n");
+    assert!(r.app.cur_view().table.is_some());
+    tiny_speller(&mut r);
+    r.app.cur_doc_mut().spell = Some(true);
+    r.frames(3);
+    assert!(r.app.speller.marks(r.app.cur_id()).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn spell_settings_survive_the_session() {
+    let dir = temp_dir("spellsession");
+    let storage = crate::settings::Storage { dir: dir.join("data") };
+    {
+        let ctx = Context::default();
+        let app = App::new(ctx.clone(), Some(storage.clone()), Default::default(), Vec::new());
+        let mut r = Rig { ctx, app, time: 0.0, copied: None };
+        r.frames(2);
+        r.typed("Text");
+        r.app.cur_doc_mut().spell = Some(false);
+        r.app.cur_doc_mut().spell_lang = Some("fr-FR".into());
+        r.app.save_session();
+    }
+    let ctx = Context::default();
+    let app = App::new(ctx.clone(), Some(storage.clone()), Default::default(), Vec::new());
+    let mut r = Rig { ctx, app, time: 0.0, copied: None };
+    r.frames(2);
+    assert_eq!(r.app.cur_doc().spell, Some(false));
+    assert_eq!(r.app.cur_doc().spell_lang.as_deref(), Some("fr-FR"));
+    let old: crate::settings::SessionTab = serde_json::from_str(r#"{"doc_id":1,"title":"a"}"#).unwrap();
+    assert_eq!((old.spell, old.spell_lang), (None, None));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

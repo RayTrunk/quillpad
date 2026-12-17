@@ -138,6 +138,8 @@ pub struct SessionTab {
     pub top_row: f64,
     pub bookmarks: Vec<usize>,
     pub read_only: bool,
+    pub spell: Option<bool>,
+    pub spell_lang: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]

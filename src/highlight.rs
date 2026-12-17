@@ -8,10 +8,11 @@ use std::str::FromStr;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use syntect::highlighting::{
-    Color, FontStyle, HighlightIterator, HighlightState, Highlighter, ScopeSelectors, StyleModifier,
+    Color, FontStyle, HighlightState, Highlighter, RangedHighlightIterator, ScopeSelectors, StyleModifier,
     Theme, ThemeItem, ThemeSettings,
 };
-use syntect::parsing::{ParseState, ScopeStack, SyntaxDefinition, SyntaxReference, SyntaxSet, SyntaxSetBuilder};
+use syntect::easy::ScopeRangeIterator;
+use syntect::parsing::{ParseState, Scope, ScopeStack, SyntaxDefinition, SyntaxReference, SyntaxSet, SyntaxSetBuilder};
 
 const CHECKPOINT: usize = 128;
 const MAX_LINE: usize = 20_000;
@@ -216,6 +217,8 @@ pub struct Span {
     pub chars: u32,
     pub color: Color32,
     pub bold: bool,
+    /// Kommentar oder Zeichenkette: Hier prüft die Rechtschreibung auch in Quelltext.
+    pub prose: bool,
 }
 
 pub struct DocHl {
@@ -482,10 +485,16 @@ pub fn csv_line_spans(
         let color = if is_delim || cols.is_empty() { dim } else { cols[col % cols.len()] };
         match spans.last_mut() {
             Some(l) if l.color == color => l.chars += 1,
-            _ => spans.push(Span { chars: 1, color, bold: false }),
+            _ => spans.push(Span { chars: 1, color, bold: false, prose: false }),
         }
     });
     (spans, col, q)
+}
+
+/// Die Bereiche `comment` und `string`, deren Unterbereiche als Fließtext gelten.
+fn prose_scopes() -> &'static [Scope; 2] {
+    static S: OnceLock<[Scope; 2]> = OnceLock::new();
+    S.get_or_init(|| [Scope::new("comment").expect("gültig"), Scope::new("string").expect("gültig")])
 }
 
 /// Eine Zeile parsen und einfärben. Der Zustand wandert zur nächsten Zeile weiter.
@@ -504,16 +513,29 @@ fn highlight_line(
     }
     let ops = ps.parse_line(&s, set).unwrap_or_default();
     let mut spans: Vec<Span> = Vec::new();
-    for (style, piece) in HighlightIterator::new(hs, &ops, &s, highlighter) {
+    // Beide Iteratoren teilen die Zeile an denselben Op-Positionen; der zweite führt den
+    // Bereichsstapel mit, um Kommentare und Zeichenketten zu erkennen. Leere Stücke lässt
+    // nur der erste aus, ihre Ops wendet der zweite trotzdem an.
+    let mut stack = hs.path.clone();
+    let [comment, string] = *prose_scopes();
+    let mut ranges = ScopeRangeIterator::new(&ops, &s);
+    for (style, piece, range) in RangedHighlightIterator::new(hs, &ops, &s, highlighter) {
+        for (r, op) in ranges.by_ref() {
+            let _ = stack.apply(op);
+            if r.end >= range.end {
+                break;
+            }
+        }
         let n = piece.chars().count() as u32;
         if n == 0 {
             continue;
         }
         let color = Color32::from_rgb(style.foreground.r, style.foreground.g, style.foreground.b);
         let bold = style.font_style.contains(FontStyle::BOLD);
+        let prose = stack.as_slice().iter().any(|sc| comment.is_prefix_of(*sc) || string.is_prefix_of(*sc));
         match spans.last_mut() {
-            Some(l) if l.color == color && l.bold == bold => l.chars += n,
-            _ => spans.push(Span { chars: n, color, bold }),
+            Some(l) if l.color == color && l.bold == bold && l.prose == prose => l.chars += n,
+            _ => spans.push(Span { chars: n, color, bold, prose }),
         }
     }
     (if long { Vec::new() } else { spans }, long)
@@ -553,7 +575,7 @@ pub fn paper_spans_until(
     };
     let plain = |l: usize| {
         let n = plain_len(l);
-        if n == 0 { Vec::new() } else { vec![Span { chars: n, color: fg, bold: false }] }
+        if n == 0 { Vec::new() } else { vec![Span { chars: n, color: fg, bold: false, prose: false }] }
     };
     let lines = lines.start.min(total)..lines.end.min(total);
     let Some((set, syntax)) = language.and_then(|l| e.find(l)) else {
@@ -817,5 +839,25 @@ let x = 1;");
             assert_eq!(v[0].iter().map(|s| s.chars).sum::<u32>(), 9);
             assert_eq!(v[1].iter().map(|s| s.chars).sum::<u32>(), 10, "{lang:?}");
         }
+    }
+
+    #[test]
+    fn prose_flag_marks_comments_and_strings() {
+        let mut hl = DocHl::new(Some("Rust".into()));
+        let text = ropey::Rope::from_str("let s = \"Hallo Welt\"; // Kommentar hier\n");
+        assert!(hl.ensure(&text, 0, 1, std::time::Duration::from_secs(5)));
+        let spans = hl.spans(0).unwrap();
+        let line: Vec<char> = text.line(0).chars().collect();
+        let mut prose = String::new();
+        let mut i = 0;
+        for s in spans.iter() {
+            let n = s.chars as usize;
+            if s.prose {
+                prose.extend(&line[i..(i + n).min(line.len())]);
+            }
+            i += n;
+        }
+        assert!(prose.contains("Hallo Welt") && prose.contains("Kommentar hier"), "{prose}");
+        assert!(!prose.contains("let"));
     }
 }

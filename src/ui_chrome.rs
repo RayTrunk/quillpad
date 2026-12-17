@@ -723,7 +723,7 @@ impl App {
             edit_outer.shrink(1.0)
         };
         let pal = self.palette();
-        let decor = self.diff_decor(pane, &pal);
+        let mut decor = self.diff_decor(pane, &pal);
         let p = &mut self.panes[pane];
         let i = p.active.min(p.tabs.len() - 1);
         let view = &mut p.tabs[i];
@@ -761,7 +761,16 @@ impl App {
             }
             return;
         }
+        if crate::spell::spell_enabled(doc) {
+            let code = crate::spell::doc_code(doc);
+            let lines = view.last_lines.clone();
+            if !self.speller.check_visible(doc, &code, lines, std::time::Duration::from_millis(4)) {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            decor.0.squiggles = self.speller.marks(doc.id);
+        }
         let (out, resp) = editor::show(&mut child, doc, view, &self.settings.ed, metrics, &pal, &decor.0);
+        view.last_lines = out.lines.clone();
         // Die Markierungen galten den vorher geschätzten Zeilen; weicht das Bild ab, gleich nachzeichnen.
         // Leeres Bild (keine Höhe): nichts nachzuzeichnen, sonst liefe das jedes Bild weiter.
         let off = |l: &std::ops::Range<usize>| !(l.start <= out.lines.start && out.lines.end <= l.end);
@@ -1175,6 +1184,12 @@ impl App {
         let (cur_table, can_table) = (self.cur_view().table.is_some(), !self.cur_doc().large);
         let table_cmds = self.table_cmd_state();
         let cmp_on = self.compare.is_some();
+        let (spell_on, can_spell, spell_code) = {
+            let d = self.cur_doc();
+            let code = crate::spell::doc_code(d);
+            (crate::spell::spell_enabled(d), !cur_table && !d.large, code)
+        };
+        let spell_langs = self.speller.languages();
         let p = &mut self.pending;
 
         ui.menu_button(crate::t!("menu.file"), |ui| {
@@ -1306,6 +1321,9 @@ impl App {
             ui.add_enabled_ui(can_md, |ui| {
                 check(ui, p, &crate::t!("md.menu"), md_on, "Ctrl+Shift+M", Action::ToggleMarkdownPreview);
             });
+            ui.add_enabled_ui(can_spell, |ui| {
+                check(ui, p, &crate::t!("spell.menu_check"), spell_on, "", Action::ToggleSpell);
+            });
             ui.separator();
             check(ui, p, &crate::t!("menu.wrap"), o.wrap, "", Action::ToggleWrap);
             check(ui, p, &crate::t!("menu.line_numbers"), o.line_numbers, "", Action::ToggleLineNumbers);
@@ -1397,6 +1415,18 @@ impl App {
                 }
             });
             ui.menu_button(crate::t!("menu.eol"), |ui| eol_menu(ui, p, cur_eol));
+            ui.menu_button(crate::t!("spell.menu_lang"), |ui| {
+                ui.set_min_width(200.0);
+                for code in &spell_langs {
+                    let label = match code.as_str() {
+                        "de-DE" => crate::t!("spell.lang_de"),
+                        "en-US" => crate::t!("spell.lang_en"),
+                        "fr-FR" => crate::t!("spell.lang_fr"),
+                        _ => code.clone(),
+                    };
+                    check(ui, p, &label, *code == spell_code, "", Action::SetSpellLang(code.clone()));
+                }
+            });
             ui.separator();
             check(ui, p, &crate::t!("menu.read_only"), read_only, "", Action::ToggleReadOnly);
             check(ui, p, &crate::t!("menu.monitor"), monitoring, "", Action::ToggleMonitor);

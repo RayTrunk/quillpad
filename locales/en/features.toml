@@ -61,3 +61,10 @@ next = "Next difference"
 prev = "Previous difference"
 status = "Difference {n} of {m}"
 none = "No differences"
+
+[spell]
+menu_check = "Check spelling"
+menu_lang = "Spelling language"
+lang_de = "German (Germany)"
+lang_en = "English (USA)"
+lang_fr = "French (France)"
