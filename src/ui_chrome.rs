@@ -1154,7 +1154,7 @@ impl App {
         let (show_map, show_funcs, show_folder, sync_v, sync_h, on_top, fullscreen, cur_theme) =
             (self.show_map, self.show_funcs, self.show_folder, self.sync_v, self.sync_h, self.on_top, self.fullscreen, self.settings.theme);
         let md_on = self.md_preview.is_some();
-        let can_md = md_on || crate::ui_preview::is_markdown(self.cur_doc());
+        let can_md = md_on || crate::ui_preview::pane0_is_markdown(self);
         let (cur_table, can_table) = (self.cur_view().table.is_some(), !self.cur_doc().large);
         let table_cmds = self.table_cmd_state();
         let p = &mut self.pending;

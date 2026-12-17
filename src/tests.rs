@@ -3114,6 +3114,38 @@ fn preview_refuses_large_docs() {
     r.frames(2);
     r.app.cur_doc_mut().large = true;
     r.key(Key::M, Modifiers::CTRL | Modifiers::SHIFT);
-    assert!(r.shown_text().contains("zu groß für die Vorschau"));
+    let shown = r.shown_text();
+    assert!(shown.contains("zu groß für die Vorschau"));
+    assert_eq!(shown.matches("Zusatzabsatz").count(), 1, "nur im Editor, nicht in der Vorschau");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn activating_a_doc_in_hidden_pane_ends_the_preview() {
+    let dir = temp_dir("mdhidden");
+    let (a, b) = (dir.join("a.md"), dir.join("b.md"));
+    std::fs::write(&a, "# A").unwrap();
+    std::fs::write(&b, "# B").unwrap();
+    let mut r = Rig::new();
+    r.app.open_path(&a);
+    r.app.open_path(&b);
+    r.frames(2);
+    r.act(Action::MoveToOther);
+    let id_b = r.app.cur_id();
+    assert_eq!(r.app.active_pane, 1);
+    r.act(Action::ActivateTab(0, 0));
+    r.key(Key::M, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(r.app.md_preview.is_some());
+    assert_eq!(r.app.active_pane, 0);
+    r.app.open_path(&b);
+    r.frames(2);
+    assert!(r.app.md_preview.is_none());
+    assert_eq!(r.app.active_pane, 1);
+    assert_eq!(r.app.cur_id(), id_b);
+    r.key(Key::M, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(r.app.md_preview.is_some());
+    r.act(Action::ActivateTab(1, 0));
+    assert!(r.app.md_preview.is_none());
+    assert_eq!(r.app.active_pane, 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }

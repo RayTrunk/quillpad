@@ -558,6 +558,14 @@ Leim;3;
         let at = if p.tabs.is_empty() { 0 } else { (p.active + 1).min(p.tabs.len()) };
         p.tabs.insert(at, View::new(doc, rev));
         p.active = at;
+        self.activate_pane(pane);
+    }
+
+    /// Bereich aktivieren. Bereich 1 ist während der Vorschau unsichtbar: Die Vorschau geht dann aus.
+    pub fn activate_pane(&mut self, pane: usize) {
+        if pane == 1 {
+            self.md_preview = None;
+        }
         self.active_pane = pane;
     }
 
@@ -793,7 +801,7 @@ Leim;3;
         for pane in 0..2 {
             if let Some(i) = self.panes[pane].tabs.iter().position(|v| v.doc == id) {
                 self.panes[pane].active = i;
-                self.active_pane = pane;
+                self.activate_pane(pane);
                 self.focus_editor();
                 return true;
             }
@@ -1613,7 +1621,7 @@ Leim;3;
             Action::ActivateTab(p, i) => {
                 if i < self.panes[p].tabs.len() {
                     self.panes[p].active = i;
-                    self.active_pane = p;
+                    self.activate_pane(p);
                     self.focus_editor();
                 }
             }
@@ -1765,7 +1773,7 @@ Leim;3;
             Action::ToggleMarkdownPreview => {
                 if self.md_preview.is_some() {
                     self.md_preview = None;
-                } else if crate::ui_preview::is_markdown(self.cur_doc()) {
+                } else if crate::ui_preview::pane0_is_markdown(self) {
                     self.md_preview = Some(Default::default());
                     self.active_pane = 0;
                 }

@@ -22,6 +22,12 @@ pub fn is_markdown(doc: &Document) -> bool {
     doc.hl.language.as_deref() == Some("Markdown")
 }
 
+/// Ist das aktive Dokument von Bereich 0 (das, was die Vorschau zeigt) Markdown?
+pub fn pane0_is_markdown(app: &App) -> bool {
+    let p = &app.panes[0];
+    p.tabs.get(p.active.min(p.tabs.len().saturating_sub(1))).and_then(|v| app.docs.get(&v.doc)).is_some_and(is_markdown)
+}
+
 /// Ordner des Dokuments als `file://`-Adresse mit Schrägstrich am Ende.
 fn base_uri(doc: &Document) -> Option<String> {
     let dir = doc.path.as_ref()?.parent()?.to_string_lossy().replace('\\', "/");
@@ -67,7 +73,14 @@ pub fn draw_preview(app: &mut App, ui: &mut Ui, rect: Rect) {
         app.md_preview = Some(pv);
         return;
     }
+    let mut reset_scroll = false;
     if !matches!(&pv.text, Some((id, rev, _)) if *id == doc.id && *rev == doc.rev) {
+        if !matches!(&pv.text, Some((id, _, _)) if *id == doc.id) {
+            // Anderes Dokument: Scrollstand nicht mitnehmen.
+            pv.last_top = None;
+            pv.content_h = 0.0;
+            reset_scroll = true;
+        }
         pv.text = Some((doc.id, doc.rev, doc.full_text()));
     }
     // Mitscrollen anteilig: Zeile oben links geteilt durch die größte erlaubte.
@@ -88,6 +101,9 @@ pub fn draw_preview(app: &mut App, ui: &mut Ui, rect: Rect) {
     }
     child.visuals_mut().override_text_color = Some(pal.fg);
     let mut area = ScrollArea::vertical().id_salt("md_preview").auto_shrink([false, false]);
+    if reset_scroll {
+        offset = Some(0.0);
+    }
     if let Some(y) = offset {
         area = area.vertical_scroll_offset(y);
     }
