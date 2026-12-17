@@ -3,3 +3,15 @@
 [reopen]
 menu = "Rouvrir l’onglet fermé"
 missing = "Le fichier n’existe plus :\n{path}"
+
+[codec]
+menu = "Encoder/décoder"
+base64_encode = "Encoder en Base64"
+base64_decode = "Décoder le Base64"
+url_encode = "Encoder l’URL (pourcentage)"
+url_decode = "Décoder l’URL"
+html_encode = "Encoder les entités HTML"
+html_decode = "Décoder les entités HTML"
+not_base64 = "Le texte n’est pas du Base64 valide. Il reste inchangé."
+not_utf8 = "Le résultat n’est pas un texte UTF-8 valide. Le texte reste inchangé."
+bad_percent = "Encodage pourcentage invalide au caractère {pos}. Le texte reste inchangé."

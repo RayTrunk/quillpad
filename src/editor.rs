@@ -9,6 +9,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::time::Duration;
 
+/// Eine Einrückungsstufe: Leerzeichen oder ein Tabulator.
+pub fn indent_unit(o: &EdOpts) -> String {
+    if o.use_spaces {
+        " ".repeat(o.tab_size)
+    } else {
+        "\t".to_string()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct EdOpts {

@@ -3,3 +3,15 @@
 [reopen]
 menu = "Geschlossenen Tab wieder öffnen"
 missing = "Die Datei gibt es nicht mehr:\n{path}"
+
+[codec]
+menu = "Kodieren"
+base64_encode = "Base64 kodieren"
+base64_decode = "Base64 dekodieren"
+url_encode = "URL kodieren (Prozent)"
+url_decode = "URL dekodieren"
+html_encode = "HTML-Entities kodieren"
+html_decode = "HTML-Entities dekodieren"
+not_base64 = "Der Text ist kein gültiges Base64. Er bleibt unverändert."
+not_utf8 = "Das Ergebnis ist kein gültiger UTF-8-Text. Der Text bleibt unverändert."
+bad_percent = "Ungültige Prozent-Kodierung bei Zeichen {pos}. Der Text bleibt unverändert."

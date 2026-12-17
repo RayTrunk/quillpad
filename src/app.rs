@@ -47,6 +47,13 @@ impl Pane {
     }
 }
 
+/// Fehler einer Textumwandlung; `at` ist ein Zeichenindex in der Eingabe.
+#[derive(Clone, Debug)]
+pub struct TransformError {
+    pub message: String,
+    pub at: Option<usize>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HashKind {
     Md5,
@@ -85,6 +92,7 @@ pub enum Action {
     CopyFileName,
     CopyDirPath,
     ToggleReadOnly,
+    Codec(crate::codec::Codec),
     ShowFind(crate::ui_find::FindTab),
     FindNext,
     FindPrev,
@@ -1313,6 +1321,33 @@ Leim;3;
         v.want_focus = true;
     }
 
+    /// Wendet `f` auf die Hauptauswahl (ohne Auswahl: das ganze Dokument) an. Ein Fehler zeigt
+    /// eine Meldung und setzt, wenn bekannt, die Schreibmarke an die Fehlerstelle.
+    pub fn transform_selection(&mut self, title: &str, f: impl FnOnce(&str) -> Result<String, TransformError>) {
+        if self.cur_view().table.is_some() {
+            return;
+        }
+        if self.cur_doc().read_only {
+            self.message(title, crate::t!("find.read_only"));
+            return;
+        }
+        let main = self.cur_view().sels.main();
+        let (start, end) = if main.is_empty() { (0, self.cur_doc().len()) } else { (main.start(), main.end()) };
+        let input = self.cur_doc().slice(start, end);
+        match f(&input) {
+            Ok(text) => self.apply_cmd(Cmd::ReplaceRange { start, end, text }),
+            Err(e) => {
+                self.message(title, e.message);
+                if let Some(at) = e.at {
+                    let v = self.cur_view_mut();
+                    v.sels = SelSet::single(start + at);
+                    v.want_reveal = true;
+                    v.want_focus = true;
+                }
+            }
+        }
+    }
+
     pub fn select_range(&mut self, a: usize, b: usize) {
         let v = self.cur_view_mut();
         v.sels = SelSet::range(a, b);
@@ -1544,6 +1579,17 @@ Leim;3;
             Action::ToggleReadOnly => {
                 let d = self.cur_doc_mut();
                 d.read_only = !d.read_only;
+            }
+            Action::Codec(c) => {
+                use crate::codec::CodecError;
+                let title = crate::t!("codec.menu");
+                self.transform_selection(&title, |text| {
+                    crate::codec::apply(c, text).map_err(|e| match e {
+                        CodecError::NotBase64 => TransformError { message: crate::t!("codec.not_base64"), at: None },
+                        CodecError::NotUtf8 => TransformError { message: crate::t!("codec.not_utf8"), at: None },
+                        CodecError::BadPercent(i) => TransformError { message: crate::t!("codec.bad_percent", pos = i + 1), at: Some(i) },
+                    })
+                });
             }
             Action::ShowFind(tab) => self.show_find(tab),
             Action::FindNext => {

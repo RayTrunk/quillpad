@@ -2695,3 +2695,48 @@ fn reopen_list_keeps_twenty_and_skips_untitled() {
     assert_eq!(r.app.closed.len(), 20);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn codec_on_selection_is_one_undo_step() {
+    let mut r = Rig::new();
+    r.set_text("x Grüße y");
+    r.app.select_range(2, 7);
+    r.act(Action::Codec(crate::codec::Codec::Base64Encode));
+    assert_eq!(r.text(), "x R3LDvMOfZQ== y");
+    let s = r.app.cur_view().sels.main();
+    assert_eq!((s.start(), s.end()), (2, 14), "Ergebnis bleibt ausgewählt");
+    r.key(Key::Z, Modifiers::CTRL);
+    assert_eq!(r.text(), "x Grüße y");
+}
+
+#[test]
+fn codec_without_selection_takes_whole_doc_and_errors_keep_text() {
+    use crate::codec::Codec;
+    let mut r = Rig::new();
+    r.set_text("a%zz");
+    r.app.select_range(0, 0);
+    r.act(Action::Codec(Codec::UrlDecode));
+    assert_eq!(r.text(), "a%zz");
+    match &r.app.dialog {
+        Some(crate::app::Dialog::Message { text, .. }) => assert!(text.contains("Zeichen 2"), "{text}"),
+        _ => panic!("Meldung erwartet"),
+    }
+    assert_eq!(r.app.cur_view().sels.main().head, 1);
+    r.app.dialog = None;
+    r.set_text("a%20b");
+    r.act(Action::Codec(Codec::UrlDecode));
+    assert_eq!(r.text(), "a b");
+}
+
+#[test]
+fn transform_on_read_only_doc_shows_message_and_keeps_text() {
+    let mut r = Rig::new();
+    r.set_text("Grüße");
+    r.act(Action::ToggleReadOnly);
+    r.act(Action::Codec(crate::codec::Codec::Base64Encode));
+    assert_eq!(r.text(), "Grüße");
+    match &r.app.dialog {
+        Some(crate::app::Dialog::Message { text, .. }) => assert_eq!(text, "Das Dokument ist schreibgeschützt."),
+        _ => panic!("Meldung erwartet"),
+    }
+}

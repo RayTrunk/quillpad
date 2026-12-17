@@ -2974,6 +2974,7 @@ version = "0.10.0"
 dependencies = [
  "ab_glyph",
  "arboard",
+ "base64 0.22.1",
  "chrono",
  "dirs",
  "eframe",
@@ -2985,6 +2986,7 @@ dependencies = [
  "lopdf",
  "md-5 0.10.6",
  "pdf-writer",
+ "percent-encoding",
  "raw-window-handle",
  "regex",
  "rfd",

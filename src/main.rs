@@ -3,6 +3,7 @@
 // Quillpad – © 2026 R. Trunk – GNU GPL v3 oder neuer (siehe LICENSE)
 
 mod app;
+mod codec;
 mod commands;
 mod csv;
 mod doc;

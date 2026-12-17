@@ -58,6 +58,8 @@ pub enum Cmd {
     BlockComment,
     ToggleOverwrite,
     CollapseSelections,
+    /// Ersetzt einen Bereich; bei Auswahl bleibt das Ergebnis ausgewählt.
+    ReplaceRange { start: usize, end: usize, text: String },
 }
 
 impl Cmd {
@@ -396,11 +398,7 @@ impl<'a> Ed<'a> {
     }
 
     fn indent_unit(&self) -> String {
-        if self.o.use_spaces {
-            " ".repeat(self.o.tab_size)
-        } else {
-            "\t".to_string()
-        }
+        editor::indent_unit(self.o)
     }
 
     /// Die von den Auswahlen berührten ganzen Zeilen.
@@ -777,6 +775,7 @@ impl<'a> Ed<'a> {
             }
             Cmd::BlockComment => self.comment_block(),
             Cmd::ToggleOverwrite => self.v.overwrite = !self.v.overwrite,
+            Cmd::ReplaceRange { start, end, text } => self.map_range(start, end, |_| text),
             Cmd::CollapseSelections => {
                 let m = self.v.sels.main();
                 self.v.sels = SelSet { sels: vec![m], primary: 0 };

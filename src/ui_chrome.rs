@@ -1012,6 +1012,7 @@ impl App {
                 d.monitor,
             )
         };
+        let in_table = self.cur_view().table.is_some();
         let recent = self.settings.recent.clone();
         let closed_empty = self.closed.is_empty();
         let (cur_enc, cur_eol, cur_lang) = {
@@ -1250,6 +1251,20 @@ impl App {
 
         ui.menu_button(crate::t!("menu.tools"), |ui| {
             ui.set_min_width(180.0);
+            ui.add_enabled_ui(!in_table, |ui| {
+                ui.menu_button(crate::t!("codec.menu"), |ui| {
+                    use crate::codec::Codec;
+                    ui.set_min_width(200.0);
+                    mi(ui, p, &crate::t!("codec.base64_encode"), "", Action::Codec(Codec::Base64Encode));
+                    mi(ui, p, &crate::t!("codec.base64_decode"), "", Action::Codec(Codec::Base64Decode));
+                    ui.separator();
+                    mi(ui, p, &crate::t!("codec.url_encode"), "", Action::Codec(Codec::UrlEncode));
+                    mi(ui, p, &crate::t!("codec.url_decode"), "", Action::Codec(Codec::UrlDecode));
+                    ui.separator();
+                    mi(ui, p, &crate::t!("codec.html_encode"), "", Action::Codec(Codec::HtmlEncode));
+                    mi(ui, p, &crate::t!("codec.html_decode"), "", Action::Codec(Codec::HtmlDecode));
+                });
+            });
             ui.menu_button(crate::t!("menu.checksum"), |ui| {
                 ui.set_min_width(160.0);
                 ui.label(RichText::new(crate::t!("menu.checksum_of")).small().weak());

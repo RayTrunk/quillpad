@@ -3,3 +3,15 @@
 [reopen]
 menu = "Reopen closed tab"
 missing = "The file no longer exists:\n{path}"
+
+[codec]
+menu = "Encode/decode"
+base64_encode = "Base64 encode"
+base64_decode = "Base64 decode"
+url_encode = "URL encode (percent)"
+url_decode = "URL decode"
+html_encode = "Encode HTML entities"
+html_decode = "Decode HTML entities"
+not_base64 = "The text is not valid Base64. It is left unchanged."
+not_utf8 = "The result is not valid UTF-8 text. The text is left unchanged."
+bad_percent = "Invalid percent encoding at character {pos}. The text is left unchanged."
