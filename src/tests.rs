@@ -3666,7 +3666,7 @@ fn spell_menu_replaces_adds_and_ignores() {
     assert!(m.suggestions.iter().any(|s| s == "Welt"));
     assert!(m.suggestions.len() <= 5);
     let id = r.app.cur_id();
-    r.act(Action::SpellReplace { doc: id, start: 6, end: 11, word: "Wellt".into(), with: "Welt".into() });
+    r.act(Action::SpellReplace { pane: 0, doc: id, start: 6, end: 11, word: "Wellt".into(), with: "Welt".into() });
     assert_eq!(r.text(), "Hallo Welt");
     r.key(Key::Z, Modifiers::CTRL);
     assert_eq!(r.text(), "Hallo Wellt", "ein Rückgängig-Schritt");
@@ -3689,11 +3689,38 @@ fn spell_menu_is_empty_off_a_marked_word() {
 }
 
 #[test]
+fn spell_replace_keeps_the_pane_of_the_menu() {
+    let mut r = spell_rig();
+    let id = r.app.cur_id();
+    r.act(Action::CloneToOther);
+    assert_eq!(r.app.active_pane, 1);
+    assert_eq!(r.app.cur_id(), id);
+    r.act(Action::SpellReplace { pane: 1, doc: id, start: 6, end: 11, word: "Wellt".into(), with: "Welt".into() });
+    assert_eq!(r.text(), "Hallo Welt");
+    assert_eq!(r.app.active_pane, 1, "Bereich des Menüs bleibt aktiv");
+}
+
+#[test]
+fn spell_menu_is_recomputed_after_a_language_switch() {
+    let mut r = spell_rig();
+    assert_eq!(r.app.spell_menu.as_ref().map(|m| m.code.as_str()), Some("xx-TEST"));
+    r.app.speller.insert_dictionary("yy-TEST", spellbook::Dictionary::new("SET UTF-8
+TRY elt
+", "1
+Welle
+").unwrap());
+    r.app.cur_doc_mut().spell_lang = Some("yy-TEST".into());
+    r.frames(2);
+    r.app.open_spell_menu_at(8);
+    assert_eq!(r.app.spell_menu.as_ref().map(|m| m.code.as_str()), Some("yy-TEST"), "neue Vorschläge für die neue Sprache");
+}
+
+#[test]
 fn spell_replace_respects_read_only() {
     let mut r = spell_rig();
     let id = r.app.cur_id();
     r.act(Action::ToggleReadOnly);
-    r.act(Action::SpellReplace { doc: id, start: 6, end: 11, word: "Wellt".into(), with: "Welt".into() });
+    r.act(Action::SpellReplace { pane: 0, doc: id, start: 6, end: 11, word: "Wellt".into(), with: "Welt".into() });
     assert_eq!(r.text(), "Hallo Wellt");
     match &r.app.dialog {
         Some(crate::app::Dialog::Message { text, .. }) => assert!(text.contains("schreibgeschützt"), "{text}"),
@@ -3703,7 +3730,7 @@ fn spell_replace_respects_read_only() {
     r.act(Action::ToggleReadOnly);
     // Der Text hat sich seit dem Menü geändert: nichts ersetzen.
     r.set_text("Hallo Wollt");
-    r.act(Action::SpellReplace { doc: id, start: 6, end: 11, word: "Wellt".into(), with: "Welt".into() });
+    r.act(Action::SpellReplace { pane: 0, doc: id, start: 6, end: 11, word: "Wellt".into(), with: "Welt".into() });
     assert_eq!(r.text(), "Hallo Wollt");
     assert!(r.app.dialog.is_none());
 }

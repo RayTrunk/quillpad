@@ -398,7 +398,7 @@ fn spell_entries(ui: &mut Ui, pending: &mut Vec<Action>, m: &crate::app::SpellMe
     }
     for s in &m.suggestions {
         let with = s.clone();
-        mi(ui, pending, s, "", Action::SpellReplace { doc: m.doc, start: m.start, end: m.end, word: m.word.clone(), with });
+        mi(ui, pending, s, "", Action::SpellReplace { pane: m.pane, doc: m.doc, start: m.start, end: m.end, word: m.word.clone(), with });
     }
     ui.separator();
     mi(ui, pending, &crate::t!("spell.add"), "", Action::SpellAdd(m.word.clone()));

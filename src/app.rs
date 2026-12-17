@@ -31,11 +31,15 @@ pub struct ClosedTab {
 /// rechnet ein Hintergrund-Thread (bei deutschen Komposita bis über eine Sekunde); sie gelten
 /// bis zum nächsten Rechtsklick.
 pub struct SpellMenu {
+    /// Bereich, in dem das Menü geöffnet wurde; das Ersetzen bleibt dort.
+    pub pane: usize,
     pub doc: DocId,
     pub start: usize,
     pub end: usize,
     pub word: String,
     pub suggestions: Vec<String>,
+    /// Sprache der Vorschläge (Kürzel des Wörterbuchs).
+    pub code: String,
     /// Stand des Dokuments beim Öffnen; ändert er sich, verfallen ausstehende Vorschläge.
     rev: u64,
     rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
@@ -149,7 +153,7 @@ pub enum Action {
     /// Sprache der Rechtschreibung im aktiven Dokument (Code wie `de-DE`).
     SetSpellLang(String),
     /// Wort `word` in `start..end` von `doc` durch `with` ersetzen (nur, wenn es noch dort steht).
-    SpellReplace { doc: DocId, start: usize, end: usize, word: String, with: String },
+    SpellReplace { pane: usize, doc: DocId, start: usize, end: usize, word: String, with: String },
     SpellAdd(String),
     SpellIgnore(String),
     ImportDictionary,
@@ -1690,8 +1694,8 @@ Leim;3;
             self.spell_menu = None;
             return;
         };
-        // Dasselbe Wort im selben Stand: Menü und laufende Suche bleiben.
-        if self.spell_menu.as_ref().is_some_and(|m| (m.doc, m.start, m.end, m.rev) == (id, start, end, rev)) {
+        // Dasselbe Wort im selben Stand und in derselben Sprache: Menü und laufende Suche bleiben.
+        if self.spell_menu.as_ref().is_some_and(|m| (m.doc, m.start, m.end, m.rev, m.code.as_str()) == (id, start, end, rev, code.as_str())) {
             return;
         }
         let word = self.cur_doc().slice(start, end);
@@ -1704,7 +1708,7 @@ Leim;3;
             });
             rx
         });
-        self.spell_menu = Some(SpellMenu { doc: id, start, end, word, suggestions: Vec::new(), rev, rx });
+        self.spell_menu = Some(SpellMenu { pane: self.active_pane, doc: id, start, end, word, suggestions: Vec::new(), code, rev, rx });
     }
 
     /// Übernimmt fertige Vorschläge; hat sich das Dokument inzwischen geändert, verfallen sie.
@@ -1724,9 +1728,18 @@ Leim;3;
 
     /// Ersetzt ein falsch geschriebenes Wort wie `transform_selection`: nicht in der Tabelle,
     /// nicht schreibgeschützt, ein Rückgängig-Schritt. Steht das Wort nicht mehr dort, nichts.
-    fn spell_replace(&mut self, doc: DocId, start: usize, end: usize, word: &str, with: String) {
+    fn spell_replace(&mut self, pane: usize, doc: DocId, start: usize, end: usize, word: &str, with: String) {
         self.spell_menu = None;
-        if !self.activate_doc(doc) || self.cur_view().table.is_some() {
+        // Zeigt der Bereich des Menüs das Dokument noch, bleibt er aktiv (auch bei geklonter Ansicht).
+        let in_pane = self.panes.get(pane).and_then(|p| p.tabs.get(p.active)).is_some_and(|v| v.doc == doc);
+        if in_pane {
+            self.commit_table_edits(false);
+            self.activate_pane(pane);
+            self.focus_editor();
+        } else if !self.activate_doc(doc) {
+            return;
+        }
+        if self.cur_view().table.is_some() {
             return;
         }
         let d = self.cur_doc();
@@ -2222,7 +2235,7 @@ Leim;3;
                 d.spell = Some(!crate::spell::spell_enabled(d));
             }
             Action::SetSpellLang(code) => self.cur_doc_mut().spell_lang = Some(code),
-            Action::SpellReplace { doc, start, end, word, with } => self.spell_replace(doc, start, end, &word, with),
+            Action::SpellReplace { pane, doc, start, end, word, with } => self.spell_replace(pane, doc, start, end, &word, with),
             Action::SpellAdd(w) => {
                 self.spell_menu = None;
                 self.speller.add_personal(&w);
