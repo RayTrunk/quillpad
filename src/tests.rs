@@ -3332,6 +3332,51 @@ fn compare_marks_changed_lines_and_words() {
 }
 
 #[test]
+fn comparing_csv_files_shows_both_as_text_with_marks() {
+    let dir = temp_dir("cmpcsv");
+    let (a, b) = (dir.join("a.csv"), dir.join("b.csv"));
+    std::fs::write(&a, "x,y
+1,2
+3,4
+").unwrap();
+    std::fs::write(&b, "x,y
+1,9
+3,4
+5,6
+").unwrap();
+    let mut r = Rig::new();
+    let left = r.app.open_path(&a).unwrap();
+    let right = r.app.open_path(&b).unwrap();
+    r.frames(2);
+    r.app.activate_doc(left);
+    r.frames(1);
+    assert!(r.app.cur_view().table.is_some(), "CSV startet als Tabelle");
+    r.act(Action::CompareWith(right));
+    wait_compare(&mut r);
+    let view = |r: &Rig, pane: usize| {
+        let p = &r.app.panes[pane];
+        let v = &p.tabs[p.active];
+        (v.doc, v.table.is_some(), r.app.docs[&v.doc].text.char_to_line(v.sels.main().head))
+    };
+    assert_eq!((view(&r, 0).0, view(&r, 0).1), (left, false), "links Text");
+    assert_eq!((view(&r, 1).0, view(&r, 1).1), (right, false), "rechts Text");
+    r.frames(2);
+    assert!(r.app.compare.as_ref().unwrap().word_runs.get() >= 1, "Markierungen werden gezeichnet");
+    r.key(Key::F8, Modifiers::NONE);
+    assert_eq!(r.app.diff_status().as_deref(), Some("Unterschied 1 von 2"));
+    assert_eq!((view(&r, 0).2, view(&r, 1).2), (1, 1), "F8 setzt die Schreibmarken");
+    // Schaltet man während des Vergleichs zurück auf die Tabelle, holt F8 den Text wieder nach vorn.
+    r.app.activate_doc(left);
+    r.app.toggle_table();
+    r.frames(1);
+    assert!(view(&r, 0).1);
+    r.key(Key::F8, Modifiers::NONE);
+    assert!(!view(&r, 0).1 && !view(&r, 1).1);
+    assert_eq!((view(&r, 0).2, view(&r, 1).2), (3, 3));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn compare_scrolls_related_lines_side_by_side() {
     let mut r = Rig::new();
     let body: String = (0..200).map(|i| format!("Zeile {i}\n")).collect();

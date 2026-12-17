@@ -1499,15 +1499,14 @@ Leim;3;
         if id == left || !self.docs.contains_key(&id) {
             return;
         }
-        self.commit_table_edits(false);
         self.md_preview = None;
         self.end_compare();
         for (pane, doc) in [(0, left), (1, id)] {
-            match self.panes[pane].tabs.iter().position(|v| v.doc == doc) {
-                Some(i) => self.panes[pane].active = i,
-                None => self.add_view(pane, doc),
+            if !self.panes[pane].tabs.iter().any(|v| v.doc == doc) {
+                self.add_view(pane, doc);
             }
         }
+        self.show_compared_as_text(left, id);
         self.activate_pane(0);
         self.focus_editor();
         self.compare = Some(crate::diff::Compare::new(left, id, self.sync_v));
@@ -1569,13 +1568,27 @@ Leim;3;
         (self.cur_doc().text.char_to_line(self.cur_view().sels.main().head), self.active_pane == 0)
     }
 
+    /// Die verglichenen Tabs nach vorn holen, offene Zellbearbeitungen übernehmen und beide als
+    /// Text zeigen (Markierungen und Sprünge gibt es nur in der Textansicht). false, wenn ein
+    /// Bereich das Dokument nicht mehr hat.
+    fn show_compared_as_text(&mut self, left: DocId, right: DocId) -> bool {
+        self.commit_table_edits(false);
+        for (pane, doc) in [(0, left), (1, right)] {
+            let Some(i) = self.panes[pane].tabs.iter().position(|v| v.doc == doc) else { return false };
+            let p = &mut self.panes[pane];
+            p.active = i;
+            p.tabs[i].table = None;
+        }
+        true
+    }
+
     fn diff_jump(&mut self, forward: bool) {
         let Some(c) = &self.compare else { return };
         let (left, right) = (c.left, c.right);
-        // Zeigt ein Bereich gerade etwas anderes, kommen die verglichenen Tabs nach vorn.
-        for (pane, doc) in [(0, left), (1, right)] {
-            let Some(i) = self.panes[pane].tabs.iter().position(|v| v.doc == doc) else { return };
-            self.panes[pane].active = i;
+        // Zeigt ein Bereich gerade etwas anderes oder die Tabelle, kommen die verglichenen Tabs
+        // als Text nach vorn.
+        if !self.show_compared_as_text(left, right) {
+            return;
         }
         let (line, from_left) = self.diff_caret();
         let c = self.compare.as_mut().expect("eben geprüft");
