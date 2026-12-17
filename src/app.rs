@@ -248,6 +248,8 @@ pub struct App {
     pub split_frac: f32,
     /// Markdown-Vorschau (rechte Hälfte); `None` = aus.
     pub md_preview: Option<crate::ui_preview::Preview>,
+    /// Ordner des Dokuments in der Vorschau; nur darin lädt `LocalImageLoader` Bilder.
+    pub md_image_root: std::sync::Arc<egui::mutex::Mutex<Option<PathBuf>>>,
     /// Laufender Vergleich zweier Dokumente (links Bereich 0, rechts Bereich 1).
     pub compare: Option<crate::diff::Compare>,
     pub speller: crate::spell::Speller,
@@ -321,7 +323,12 @@ impl App {
             settings.ed.tab_size = 4;
         }
         crate::keymap::install(&settings.keys);
+        // Nur Dekoder aus egui_extras (ohne Datei- und Netz-Lader); Dateien liest der eigene Lader.
         egui_extras::install_image_loaders(&ctx);
+        let md_image_root = std::sync::Arc::new(egui::mutex::Mutex::new(None));
+        if !ctx.is_loader_installed(crate::ui_preview::LocalImageLoader::ID) {
+            ctx.add_bytes_loader(std::sync::Arc::new(crate::ui_preview::LocalImageLoader::new(md_image_root.clone())));
+        }
         let storage_dir = storage.as_ref().map(|s| s.dir.clone());
         let mut app = App {
             ctx,
@@ -334,6 +341,7 @@ impl App {
             active_pane: 0,
             split_frac: 0.5,
             md_preview: None,
+            md_image_root,
             compare: None,
             speller: crate::spell::Speller::new(storage_dir),
             spell_menu: None,

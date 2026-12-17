@@ -3105,6 +3105,22 @@ fn preview_follows_active_doc_and_survives_close() {
 }
 
 #[test]
+fn preview_never_installs_a_file_or_network_loader() {
+    let dir = temp_dir("mdloader");
+    let f = dir.join("a.md");
+    std::fs::write(&f, "# Titel\n\n![x](file://\\\\host\\share\\a.png)\n\n![y](http://example.invalid/a.png)").unwrap();
+    let mut r = Rig::new();
+    r.app.open_path(&f);
+    r.frames(2);
+    r.key(Key::M, Modifiers::CTRL | Modifiers::SHIFT);
+    r.frames(3);
+    assert!(!r.ctx.is_loader_installed("egui_extras::loaders::file_loader::FileLoader"));
+    assert!(!r.ctx.is_loader_installed("egui_extras::loaders::ehttp_loader::EhttpLoader"));
+    assert!(r.ctx.is_loader_installed(crate::ui_preview::LocalImageLoader::ID));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn preview_refuses_large_docs() {
     let dir = temp_dir("mdlarge");
     let f = dir.join("a.md");
