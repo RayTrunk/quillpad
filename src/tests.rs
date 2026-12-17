@@ -2770,6 +2770,31 @@ fn format_invalid_json_moves_caret_and_keeps_text() {
 }
 
 #[test]
+fn format_invalid_xml_with_umlauts_counts_chars() {
+    use crate::format::FormatKind;
+    let mut r = Rig::new();
+    // Umlaute vor der Auswahl und in der Auswahl vor der Fehlerstelle.
+    r.set_text("Äö: <r>ä
+<a></b></r>");
+    r.app.select_range(4, 20);
+    r.act(Action::Format(FormatKind::XmlPretty));
+    assert_eq!(r.text(), "Äö: <r>ä
+<a></b></r>");
+    let col = match &r.app.dialog {
+        Some(crate::app::Dialog::Message { text, .. }) => {
+            assert!(text.starts_with("Kein gültiges XML (Zeile 2, Spalte "), "{text}");
+            text["Kein gültiges XML (Zeile 2, Spalte ".len()..].split(')').next().unwrap().parse::<usize>().unwrap()
+        }
+        _ => panic!("Meldung erwartet"),
+    };
+    // Zeile 2 der Auswahl beginnt bei Zeichen 9; Spalte und Schreibmarke zählen Zeichen.
+    let head = r.app.cur_view().sels.main().head;
+    assert_eq!(head, 9 + col - 1);
+    assert_eq!(r.text().chars().nth(head), Some('<'));
+    assert_eq!(r.text().chars().skip(head).collect::<String>(), "</b></r>");
+}
+
+#[test]
 fn autosave_after_pause_writes_file_and_keeps_undo() {
     let dir = temp_dir("autosave");
     let f = dir.join("a.txt");
