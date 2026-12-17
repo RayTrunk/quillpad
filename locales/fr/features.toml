@@ -24,6 +24,10 @@ xml_pretty = "Indenter le XML"
 xml_compact = "XML compact"
 invalid_json = "JSON non valide (ligne {line}, colonne {col}) :\n{error}"
 invalid_xml = "XML non valide (ligne {line}, colonne {col}) :\n{error}"
+xml_multiple_roots = "plus d’un élément racine"
+xml_text_outside_root = "texte en dehors de l’élément racine"
+xml_no_root = "aucun élément racine"
+xml_unclosed = "l’élément <{name}> n’est jamais fermé"
 
 [autosave]
 label = "Enregistrer automatiquement :"

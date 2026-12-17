@@ -24,6 +24,10 @@ xml_pretty = "XML schön einrücken"
 xml_compact = "XML kompakt"
 invalid_json = "Kein gültiges JSON (Zeile {line}, Spalte {col}):\n{error}"
 invalid_xml = "Kein gültiges XML (Zeile {line}, Spalte {col}):\n{error}"
+xml_multiple_roots = "mehr als ein Wurzelelement"
+xml_text_outside_root = "Text außerhalb des Wurzelelements"
+xml_no_root = "kein Wurzelelement"
+xml_unclosed = "Element <{name}> wird nicht geschlossen"
 
 [autosave]
 label = "Automatisch speichern:"

@@ -165,17 +165,17 @@ fn xml_events(input: &str) -> Result<Vec<Ev>, FormatError> {
             let stray = match &ev {
                 Event::Start(_) | Event::Empty(_) => {
                     roots += 1;
-                    (roots > 1).then_some((start, "multiple root elements"))
+                    (roots > 1).then(|| (start, crate::t!("format.xml_multiple_roots")))
                 }
                 Event::Text(_) => {
                     let t = &input[start..end];
-                    (!t.trim().is_empty()).then(|| (start + t.len() - t.trim_start().len(), "text outside the root element"))
+                    (!t.trim().is_empty()).then(|| (start + t.len() - t.trim_start().len(), crate::t!("format.xml_text_outside_root")))
                 }
-                Event::GeneralRef(_) | Event::CData(_) => Some((start, "text outside the root element")),
+                Event::GeneralRef(_) | Event::CData(_) => Some((start, crate::t!("format.xml_text_outside_root"))),
                 _ => None,
             };
             if let Some((at, msg)) = stray {
-                return Err(xml_error(input, at, msg.to_string()));
+                return Err(xml_error(input, at, msg));
             }
         }
         let kind = match &ev {
@@ -196,10 +196,10 @@ fn xml_events(input: &str) -> Result<Vec<Ev>, FormatError> {
         events.push(Ev { start, end, kind });
     }
     if roots == 0 {
-        return Err(xml_error(input, 0, "no root element".to_string()));
+        return Err(xml_error(input, 0, crate::t!("format.xml_no_root")));
     }
     if let Some((at, name)) = open.pop() {
-        return Err(xml_error(input, at, format!("element <{name}> is never closed")));
+        return Err(xml_error(input, at, crate::t!("format.xml_unclosed", name = name)));
     }
     Ok(events)
 }
@@ -363,6 +363,15 @@ mod tests {
 <a></b></r>", "  ").unwrap_err();
         assert_eq!(e.line, 2);
         assert_eq!(e.offset, e.col - 1 + 5, "{e:?}");
+    }
+    #[test]
+    fn xml_details_of_quillpad_are_translated() {
+        crate::i18n::set_lang(crate::i18n::Lang::De);
+        let detail = |x: &str| xml_pretty(x, "  ").unwrap_err().detail;
+        assert_eq!(detail("<a/><b/>"), "mehr als ein Wurzelelement");
+        assert_eq!(detail("<a/>tail"), "Text außerhalb des Wurzelelements");
+        assert_eq!(detail("<!-- c -->"), "kein Wurzelelement");
+        assert_eq!(detail("<r><a>"), "Element <a> wird nicht geschlossen");
     }
     #[test]
     fn following_lines_get_the_base_indent() {

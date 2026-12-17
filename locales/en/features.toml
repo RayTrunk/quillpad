@@ -24,6 +24,10 @@ xml_pretty = "Pretty-print XML"
 xml_compact = "Compact XML"
 invalid_json = "Not valid JSON (line {line}, column {col}):\n{error}"
 invalid_xml = "Not valid XML (line {line}, column {col}):\n{error}"
+xml_multiple_roots = "more than one root element"
+xml_text_outside_root = "text outside the root element"
+xml_no_root = "no root element"
+xml_unclosed = "element <{name}> is never closed"
 
 [autosave]
 label = "Save automatically:"
