@@ -40,6 +40,9 @@ pdf-writer = "0.15"
 subsetter = "0.2"
 # Druck: Familienname aus der Name-Tabelle (für CreateFontW unter Windows).
 ttf-parser = "0.25"
+# Markdown-Vorschau: nur lokale Bilder (kein Netz-Lader).
+egui_commonmark = { version = "0.20", default-features = false, features = ["pulldown_cmark", "load-images"] }
+egui_extras = { version = "0.31", default-features = false, features = ["image", "file"] }
 
 # Druck unter Windows: Druckerliste, Treiberdialog und Ausgabe über GDI.
 [target.'cfg(windows)'.dependencies]

@@ -3058,3 +3058,62 @@ fn shortcuts_dialog_lists_fixed_entries_and_the_changed_key() {
     let fixed: Vec<String> = crate::ui_chrome::shortcuts().iter().filter(|s| s.fixed).map(|s| s.id()).collect();
     assert_eq!(fixed, ["table:Ctrl+Shift+C", "Ctrl+X", "Ctrl+C", "Ctrl+V", "Shift+Del", "Ctrl+Ins", "Shift+Ins"]);
 }
+
+#[test]
+fn markdown_preview_shows_rendered_text_and_follows_typing() {
+    let dir = temp_dir("md");
+    let f = dir.join("a.md");
+    std::fs::write(&f, "# Titel\n\nZusatzabsatz").unwrap();
+    let mut r = Rig::new();
+    r.app.open_path(&f);
+    r.frames(2);
+    assert_eq!(r.shown_text().matches("Zusatzabsatz").count(), 1);
+    r.key(Key::M, Modifiers::CTRL | Modifiers::SHIFT);
+    let shown = r.shown_text();
+    assert!(shown.contains("Vorschau: a.md"));
+    assert_eq!(shown.matches("Zusatzabsatz").count(), 2, "Editor und Vorschau");
+    r.key(Key::End, Modifiers::CTRL);
+    // Zeilenumbrüche kommen als Taste, nicht als Text; nach dem Öffnen braucht der Editor den Fokus.
+    r.app.focus_editor();
+    r.frames(2);
+    r.key(Key::Enter, Modifiers::NONE);
+    r.key(Key::Enter, Modifiers::NONE);
+    r.typed("NeuerAbsatz");
+    assert_eq!(r.shown_text().matches("NeuerAbsatz").count(), 2);
+    r.key(Key::M, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(r.app.md_preview.is_none());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn preview_follows_active_doc_and_survives_close() {
+    let dir = temp_dir("mdclose");
+    let f = dir.join("a.md");
+    std::fs::write(&f, "# Titel\n\nZusatzabsatz").unwrap();
+    let mut r = Rig::new();
+    r.app.open_path(&f);
+    r.frames(2);
+    r.key(Key::M, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(r.app.md_preview.is_some());
+    r.key(Key::N, Modifiers::CTRL);
+    assert!(r.shown_text().contains(&crate::t!("md.not_markdown")));
+    r.key(Key::W, Modifiers::CTRL);
+    assert_eq!(r.shown_text().matches("Zusatzabsatz").count(), 2);
+    r.key(Key::W, Modifiers::CTRL);
+    assert!(r.shown_text().contains(&crate::t!("md.not_markdown")));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn preview_refuses_large_docs() {
+    let dir = temp_dir("mdlarge");
+    let f = dir.join("a.md");
+    std::fs::write(&f, "# Titel\n\nZusatzabsatz").unwrap();
+    let mut r = Rig::new();
+    r.app.open_path(&f);
+    r.frames(2);
+    r.app.cur_doc_mut().large = true;
+    r.key(Key::M, Modifiers::CTRL | Modifiers::SHIFT);
+    assert!(r.shown_text().contains("zu groß für die Vorschau"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

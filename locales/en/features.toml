@@ -43,3 +43,9 @@ conflict = "{keys} is already used by “{other}”. Remove it there and use it 
 replace = "Replace"
 reserved = "{keys} is reserved for the clipboard."
 need_modifier = "Please hold Ctrl or Alt as well (except for function keys)."
+
+[md]
+menu = "Markdown preview"
+title = "Preview: {name}"
+not_markdown = "The preview shows documents whose language is Markdown."
+large = "This file is too large for the preview."

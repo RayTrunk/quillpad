@@ -118,6 +118,8 @@ pub enum Action {
     ToggleLineNumbers,
     /// Tab zwischen Text- und Tabellenansicht umschalten.
     ToggleTable,
+    /// Markdown-Vorschau in der rechten Hälfte ein- oder ausschalten.
+    ToggleMarkdownPreview,
     /// Befehl der Tabellenansicht (Menü „Tabelle“, Kontextmenü, Kürzel).
     Table(crate::ui_table::TableCmd),
     /// Trennzeichen oder Kopfzeile eines CSV-Dokuments umstellen (Statusleiste); der Text bleibt.
@@ -202,6 +204,8 @@ pub struct App {
     pub panes: [Pane; 2],
     pub active_pane: usize,
     pub split_frac: f32,
+    /// Markdown-Vorschau (rechte Hälfte); `None` = aus.
+    pub md_preview: Option<crate::ui_preview::Preview>,
     pub metrics: Option<Metrics>,
     pub rebuild_metrics: bool,
     pub style_dirty: bool,
@@ -269,6 +273,7 @@ impl App {
             settings.ed.tab_size = 4;
         }
         crate::keymap::install(&settings.keys);
+        egui_extras::install_image_loaders(&ctx);
         let mut app = App {
             ctx,
             storage,
@@ -279,6 +284,7 @@ impl App {
             panes: [Pane::new(), Pane::new()],
             active_pane: 0,
             split_frac: 0.5,
+            md_preview: None,
             metrics: None,
             rebuild_metrics: false,
             style_dirty: true,
@@ -1756,6 +1762,15 @@ Leim;3;
             Action::ToggleGuides => self.settings.ed.indent_guides = !self.settings.ed.indent_guides,
             Action::ToggleLineNumbers => self.settings.ed.line_numbers = !self.settings.ed.line_numbers,
             Action::ToggleTable => self.toggle_table(),
+            Action::ToggleMarkdownPreview => {
+                if self.md_preview.is_some() {
+                    self.md_preview = None;
+                } else if crate::ui_preview::is_markdown(self.cur_doc()) {
+                    self.md_preview = Some(Default::default());
+                    self.active_pane = 0;
+                }
+                self.focus_editor();
+            }
             Action::Table(c) => self.table_cmd(c),
             Action::CsvDialect(dl) => {
                 let d = self.cur_doc_mut();
@@ -1805,6 +1820,7 @@ Leim;3;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
             }
             Action::MoveToOther => {
+                self.md_preview = None;
                 let from = self.active_pane;
                 let to = 1 - from;
                 if self.panes[from].tabs.len() + self.panes[to].tabs.len() > 1 {
@@ -1824,6 +1840,7 @@ Leim;3;
                 }
             }
             Action::CloneToOther => {
+                self.md_preview = None;
                 let id = self.cur_id();
                 let to = 1 - self.active_pane;
                 if let Some(i) = self.panes[to].tabs.iter().position(|v| v.doc == id) {

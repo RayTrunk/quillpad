@@ -25,6 +25,7 @@ mod theme;
 mod ui_chrome;
 mod ui_find;
 mod ui_panels;
+mod ui_preview;
 mod ui_print;
 mod ui_table;
 mod update;

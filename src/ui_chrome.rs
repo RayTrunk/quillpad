@@ -279,7 +279,7 @@ fn delete_held() -> bool {
 }
 
 /// Höhe der Leiste mit dem Umschalter Text | Tabelle.
-const VIEW_STRIP_H: f32 = 26.0;
+pub const VIEW_STRIP_H: f32 = 26.0;
 
 pub fn shortcuts() -> Vec<Shortcut> {
     use Action as A;
@@ -324,6 +324,7 @@ pub fn shortcuts() -> Vec<Shortcut> {
         sc!("Ctrl+F2", "shortcut.bm_toggle", false, A::BookmarkToggle),
         sc!("F2", "shortcut.bm_next", false, A::BookmarkNext),
         sc!("Shift+F2", "shortcut.bm_prev", false, A::BookmarkPrev),
+        sc!("Ctrl+Shift+M", "md.menu", false, A::ToggleMarkdownPreview),
         sc!("F11", "menu.fullscreen", false, A::ToggleFullscreen),
         sc!("Alt+0", "menu.fold_all", false, A::FoldAll),
         sc!("Alt+Shift+0", "menu.unfold_all", false, A::UnfoldAll),
@@ -653,7 +654,11 @@ impl App {
     fn draw_panes(&mut self, ui: &mut Ui) {
         let full = ui.max_rect();
         let split = self.is_split();
-        if split {
+        let preview = self.md_preview.is_some();
+        if preview {
+            self.active_pane = 0;
+        }
+        if split || preview {
             let sep = 6.0;
             let x = full.left() + full.width() * self.split_frac;
             let left = Rect::from_min_max(full.min, pos2(x - sep * 0.5, full.bottom()));
@@ -667,7 +672,11 @@ impl App {
                 self.split_frac = (self.split_frac + r.drag_delta().x / full.width()).clamp(0.15, 0.85);
             }
             self.draw_pane(ui, 0, left);
-            self.draw_pane(ui, 1, right);
+            if preview {
+                crate::ui_preview::draw_preview(self, ui, right);
+            } else {
+                self.draw_pane(ui, 1, right);
+            }
         } else {
             self.draw_pane(ui, 0, full);
         }
@@ -1144,6 +1153,8 @@ impl App {
             .collect();
         let (show_map, show_funcs, show_folder, sync_v, sync_h, on_top, fullscreen, cur_theme) =
             (self.show_map, self.show_funcs, self.show_folder, self.sync_v, self.sync_h, self.on_top, self.fullscreen, self.settings.theme);
+        let md_on = self.md_preview.is_some();
+        let can_md = md_on || crate::ui_preview::is_markdown(self.cur_doc());
         let (cur_table, can_table) = (self.cur_view().table.is_some(), !self.cur_doc().large);
         let table_cmds = self.table_cmd_state();
         let p = &mut self.pending;
@@ -1274,6 +1285,9 @@ impl App {
                 p.push(Action::ToggleTable);
                 ui.close_menu();
             }
+            ui.add_enabled_ui(can_md, |ui| {
+                check(ui, p, &crate::t!("md.menu"), md_on, "Ctrl+Shift+M", Action::ToggleMarkdownPreview);
+            });
             ui.separator();
             check(ui, p, &crate::t!("menu.wrap"), o.wrap, "", Action::ToggleWrap);
             check(ui, p, &crate::t!("menu.line_numbers"), o.line_numbers, "", Action::ToggleLineNumbers);

@@ -43,3 +43,9 @@ conflict = "{keys} est déjà utilisé par « {other} ». Le retirer là-bas e
 replace = "Remplacer"
 reserved = "{keys} est réservé au presse-papiers."
 need_modifier = "Maintenez aussi Ctrl ou Alt (sauf pour les touches de fonction)."
+
+[md]
+menu = "Aperçu Markdown"
+title = "Aperçu : {name}"
+not_markdown = "L’aperçu affiche les documents dont le langage est Markdown."
+large = "Ce fichier est trop volumineux pour l’aperçu."

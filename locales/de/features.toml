@@ -43,3 +43,9 @@ conflict = "{keys} gehört schon zu „{other}“. Dort entfernen und hier verwe
 replace = "Ersetzen"
 reserved = "{keys} ist für die Zwischenablage reserviert."
 need_modifier = "Bitte Strg oder Alt dazu drücken (außer bei F-Tasten)."
+
+[md]
+menu = "Markdown-Vorschau"
+title = "Vorschau: {name}"
+not_markdown = "Die Vorschau zeigt Dokumente mit der Sprache Markdown."
+large = "Diese Datei ist zu groß für die Vorschau."
