@@ -120,6 +120,9 @@ pub fn word_changes(a: &str, b: &str) -> WordRanges {
     (ra, rb)
 }
 
+/// Wortunterschiede je Zeilenpaar (Zeile links, Zeile rechts).
+type WordCache = HashMap<(usize, usize), WordRanges>;
+
 /// Ergebnis eines Hintergrundauftrags: Fassungen beider Texte und die Abschnitte.
 type JobResult = (u64, u64, Vec<Hunk>);
 
@@ -137,7 +140,7 @@ pub struct Compare {
     pub sync_before: bool,
     job: Option<(Receiver<JobResult>, (u64, u64))>,
     /// Wortunterschiede je Zeilenpaar (links, rechts), gültig für die Fassungen im ersten Feld.
-    words: RefCell<((u64, u64), HashMap<(usize, usize), WordRanges>)>,
+    words: RefCell<((u64, u64), WordCache)>,
     /// Im Test: wie oft Wortunterschiede wirklich berechnet wurden.
     #[cfg(test)]
     pub word_runs: std::cell::Cell<usize>,
