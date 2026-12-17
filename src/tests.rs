@@ -3669,3 +3669,16 @@ fn right_click_on_the_same_word_keeps_the_running_search() {
     r.app.open_spell_menu_at(7);
     assert_eq!(r.app.spell_menu.as_ref().unwrap().suggestions, vec!["Marke".to_string()], "dasselbe Menü");
 }
+
+#[test]
+fn new_screenshot_states_build_without_panic() {
+    for s in ["compare", "mdpreview", "spell,lang=en", "keys", "format"] {
+        let mut r = Rig::new();
+        r.app.apply_test_state(s);
+        r.frames(5);
+    }
+    let mut r = Rig::new();
+    r.app.apply_test_state("compare");
+    r.frames(3);
+    assert!(r.app.diff_status().is_some());
+}

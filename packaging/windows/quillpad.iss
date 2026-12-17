@@ -97,6 +97,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\..ssets\dictionaries\de-DE\COPYING"; DestDir: "{app}\dictionaries\de-DE"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\..ssets\dictionaries\de-DE\SOURCE.md"; DestDir: "{app}\dictionaries\de-DE"; Flags: ignoreversion
+Source: "..\..ssets\dictionaries\en-US\LICENSE.txt"; DestDir: "{app}\dictionaries\en-US"; Flags: ignoreversion
+Source: "..\..ssets\dictionaries\en-US\SOURCE.md"; DestDir: "{app}\dictionaries\en-US"; Flags: ignoreversion
+Source: "..\..ssets\dictionariesr-FR\MPL-2.0.txt"; DestDir: "{app}\dictionariesr-FR"; Flags: ignoreversion
+Source: "..\..ssets\dictionariesr-FR\LICENSE.txt"; DestDir: "{app}\dictionariesr-FR"; Flags: ignoreversion
+Source: "..\..ssets\dictionariesr-FR\SOURCE.md"; DestDir: "{app}\dictionariesr-FR"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Quillpad"; Filename: "{app}\quillpad.exe"; Comment: "{cm:ShortcutComment}"

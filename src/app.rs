@@ -485,6 +485,24 @@ Leim;3;
                         self.test_clicks.push(egui::pos2(x, y));
                     }
                 }
+                // Zwei Beispieltexte mit Unterschieden; das Ergebnis wird sofort berechnet.
+                "compare" => self.open_sample_compare(),
+                "mdpreview" => self.open_sample_markdown(),
+                // Klartext mit zwei Tippfehlern; wartet auf das Wörterbuch der Sprache.
+                "spell" => self.open_sample_spell(),
+                // Kürzelfenster, eine Zeile nimmt gerade eine Kombination auf.
+                "keys" => {
+                    let ui = crate::keymap::KeysUi { recording: Some("Ctrl+N".into()), ..Default::default() };
+                    self.dialog = Some(Dialog::Shortcuts(Box::new(ui)));
+                }
+                // JSON mit Fehler, formatiert: die Meldung steht offen.
+                "format" => {
+                    self.drop_blank_tab(0);
+                    let id = self.alloc_doc("daten.json".into(), "{\"name\": \"Quillpad\", \"tags\": [\"a\", \"b\",], \"open\": true}\n", Enc::Utf8, Eol::Lf);
+                    self.docs.get_mut(&id).expect("eben angelegt").hl.set_language(Some("JSON".into()));
+                    self.add_view(0, id);
+                    self.format_selection(crate::format::FormatKind::JsonPretty);
+                }
                 "prefs" => self.dialog = Some(Dialog::Prefs),
                 "about" => self.dialog = Some(Dialog::About),
                 "shortcuts" => self.dialog = Some(Dialog::Shortcuts(Box::default())),
@@ -496,6 +514,65 @@ Leim;3;
             }
         }
         self.style_dirty = true;
+    }
+
+
+    /// Beispieltexte in der Oberflächensprache: (Titel, Text) links und rechts.
+    fn sample_texts() -> [(&'static str, &'static str); 2] {
+        match crate::i18n::lang() {
+            crate::i18n::Lang::De => [
+                ("einkauf-alt.txt", "Einkaufsliste\nÄpfel\nBrot\nMilch\nKäse\nTee\nHonig\nNüsse\n"),
+                ("einkauf-neu.txt", "Einkaufsliste\nÄpfel\nVollkornbrot\nMilch\nKäse\nTee\nHonig\nNüsse\nButter\n"),
+            ],
+            crate::i18n::Lang::Fr => [
+                ("courses-avant.txt", "Liste de courses\nPommes\nPain\nLait\nFromage\nThé\nMiel\nNoix\n"),
+                ("courses-apres.txt", "Liste de courses\nPommes\nPain complet\nLait\nFromage\nThé\nMiel\nNoix\nBeurre\n"),
+            ],
+            crate::i18n::Lang::En => [
+                ("shopping-old.txt", "Shopping list\nApples\nBread\nMilk\nCheese\nTea\nHoney\nNuts\n"),
+                ("shopping-new.txt", "Shopping list\nApples\nWholegrain bread\nMilk\nCheese\nTea\nHoney\nNuts\nButter\n"),
+            ],
+        }
+    }
+
+    fn open_sample_compare(&mut self) {
+        let [(ln, lt), (rn, rt)] = Self::sample_texts();
+        self.drop_blank_tab(0);
+        let left = self.alloc_doc(ln.into(), lt, Enc::Utf8, Eol::Lf);
+        let right = self.alloc_doc(rn.into(), rt, Enc::Utf8, Eol::Lf);
+        self.add_view(0, left);
+        self.compare_with(right);
+        let revs = (self.docs[&left].rev, self.docs[&right].rev);
+        if let Some(c) = self.compare.as_mut() {
+            c.compute_now(lt, rt, revs);
+        }
+    }
+
+    fn open_sample_markdown(&mut self) {
+        let text = match crate::i18n::lang() {
+            crate::i18n::Lang::De => "# Notizen\n\nEine **kurze** Übersicht:\n\n- Entwurf schreiben\n- Vorschau prüfen\n- `Strg+S` speichern\n\n```rust\nfn main() {\n    println!(\"Hallo\");\n}\n```\n\nMehr unter [Quillpad](https://github.com/RayTrunk/quillpad).\n",
+            crate::i18n::Lang::Fr => "# Notes\n\nUn bref **aperçu**\u{a0}:\n\n- Écrire le brouillon\n- Vérifier l’aperçu\n- `Ctrl+S` pour enregistrer\n\n```rust\nfn main() {\n    println!(\"Bonjour\");\n}\n```\n\nPlus d’infos sur [Quillpad](https://github.com/RayTrunk/quillpad).\n",
+            crate::i18n::Lang::En => "# Notes\n\nA **short** overview:\n\n- Write the draft\n- Check the preview\n- Press `Ctrl+S` to save\n\n```rust\nfn main() {\n    println!(\"Hello\");\n}\n```\n\nMore at [Quillpad](https://github.com/RayTrunk/quillpad).\n",
+        };
+        self.drop_blank_tab(0);
+        let id = self.alloc_doc("notes.md".into(), text, Enc::Utf8, Eol::Lf);
+        self.docs.get_mut(&id).expect("eben angelegt").hl.set_language(Some("Markdown".into()));
+        self.add_view(0, id);
+        self.active_pane = 0;
+        self.md_preview = Some(Default::default());
+    }
+
+    fn open_sample_spell(&mut self) {
+        let text = match crate::i18n::lang() {
+            crate::i18n::Lang::De => "Heute treffen wir uns um drei Uhr im Gaarten.\nBitte bringt Kuchen und eine Deke mit,\ndamit wir gemütlich sitzen können.\n",
+            crate::i18n::Lang::Fr => "Nous nous retrouvons à trois heures dans le jardain.\nApportez un gâteau et une couvertue,\npour que nous soyons bien installés.\n",
+            crate::i18n::Lang::En => "We meet at three o'clock in the garden.\nPlease bring a cake and a blankit,\nso that we can sit comfortabley.\n",
+        };
+        self.drop_blank_tab(0);
+        let id = self.alloc_doc("note.txt".into(), text, Enc::Utf8, Eol::Lf);
+        self.add_view(0, id);
+        let code = crate::spell::doc_code(&self.docs[&id]);
+        self.speller.wait_ready(&code, std::time::Duration::from_secs(30));
     }
 
     pub fn alloc_doc(&mut self, title: String, text: &str, enc: Enc, eol: Eol) -> DocId {

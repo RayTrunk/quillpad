@@ -320,8 +320,8 @@ impl Speller {
         (!self.load_failures.is_empty()).then(|| self.load_failures.remove(0))
     }
 
-    /// Wartet höchstens `timeout`, bis das Wörterbuch geladen ist (für Tests).
-    #[cfg(test)]
+    /// Wartet höchstens `timeout`, bis das Wörterbuch geladen ist (Tests und Bildschirmfotos;
+    /// die Oberfläche wartet nie).
     pub fn wait_ready(&mut self, code: &str, timeout: Duration) -> bool {
         let t0 = Instant::now();
         loop {

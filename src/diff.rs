@@ -212,6 +212,15 @@ impl Compare {
         self.job = Some((rx, revs));
     }
 
+    /// Beide Texte sofort vergleichen (Bildschirmfotos), ohne Hintergrundauftrag.
+    pub fn compute_now(&mut self, left: &str, right: &str, revs: (u64, u64)) {
+        self.job = None;
+        self.words.borrow_mut().1.clear();
+        self.hunks = diff_lines(left, right, Instant::now() + DEADLINE);
+        self.revs = revs;
+        self.current = None;
+    }
+
     /// Ergebnis abholen. Übernommen wird es nur, wenn es zu den aktuellen Fassungen `cur`
     /// gehört; sonst bleiben die alten Abschnitte stehen. true = neue Abschnitte.
     pub fn poll(&mut self, cur: (u64, u64)) -> bool {

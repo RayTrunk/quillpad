@@ -17,13 +17,34 @@ A fast text editor for Windows and Linux, written in Rust with [egui](https://gi
 - Encodings (UTF-8, UTF-16, ANSI and other character sets) and line endings are kept when saving
 - Printing straight from the app with a preview, syntax colours on white paper, line numbers, header and footer
 - CSV and TSV files open as a table: edit cells, insert, delete and move rows and columns, filter and sort; delimiter and header row are detected automatically, and the file stays unchanged outside the fields you edit
+- Reopen closed tabs with Ctrl+Shift+T, including their cursor position
+- Format and check JSON and XML; encode and decode Base64, URL and HTML text
+- Compare two files side by side with highlighted differences, word-level changes and jumping between them; Markdown preview next to the editor
+- Spell checking with wavy underlines for German, English and French, suggestions in the context menu and a personal word list; further languages can be imported as a Thunderbird dictionary
+- Customisable keyboard shortcuts and automatic saving
 - Nine colour themes, including Solarized, Nord, Monokai, Sepia, High contrast and a Windows 98 look
 - User interface in English, German and French (follows the system language)
 - Notice when a new version is available (can be turned off)
 
 ![CSV file as a table](docs/screenshots/en-csv.png)
 
+![Comparing two files](docs/screenshots/en-compare.png)
+
+![Spell checking](docs/screenshots/en-spell.png)
+
 ![Themes](docs/screenshots/en-themes.png)
+
+## Dictionaries
+
+The spell checker uses Hunspell dictionaries that ship with Quillpad. Origin, version and licence of each one
+are in `assets/dictionaries/<language>/SOURCE.md`, next to the licence texts:
+
+- German (de-DE): igerman98 / frami, GNU GPL version 2 or 3 (version 3 is used)
+- English (en-US): SCOWL, permissive SCOWL licence with the BSD and WordNet notices
+- French (fr-FR): Grammalecte / dicollecte, Mozilla Public License 2.0
+
+All three come from the LibreOffice dictionaries repository. More languages can be added under
+Document, Spelling language, Import dictionary (a Thunderbird `.xpi` or an `.aff` and `.dic` pair).
 
 ## Download and install
 
