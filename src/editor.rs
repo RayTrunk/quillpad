@@ -666,7 +666,8 @@ pub struct EditorOut {
     pub focused: bool,
     pub clipboard: Option<String>,
     pub zoom: f32,
-    pub context_menu: bool,
+    /// Rechtsklick: Zeichenposition unter dem Mauszeiger.
+    pub context_menu: Option<usize>,
     pub scrolled: Option<(f64, f32)>,
     /// Gezeichnete Dokumentzeilen.
     pub lines: std::ops::Range<usize>,
@@ -857,7 +858,7 @@ pub fn show(ui: &mut Ui, doc: &mut Document, v: &mut View, o: &EdOpts, m: &mut M
             if !inside {
                 v.sels = SelSet::single(pos);
             }
-            out.context_menu = true;
+            out.context_menu = Some(pos);
         }
     }
 

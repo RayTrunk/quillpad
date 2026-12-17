@@ -7,6 +7,7 @@ use crate::i18n::Lang;
 use spellbook::Dictionary;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
+use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver};
@@ -22,6 +23,8 @@ const CACHE_LIMIT: usize = 50_000;
 const LINE_CACHE_LIMIT: usize = 20_000;
 /// Längere Zeilen werden nicht geprüft (wie bei der Färbung).
 const MAX_LINE: usize = 20_000;
+/// Größte Datei, die ein Import liest (je `.aff`, `.dic` und `manifest.json`).
+const IMPORT_LIMIT: u64 = 50 * 1024 * 1024;
 
 /// Ob die Rechtschreibung in diesem Dokument prüft: von Hand geschaltet, sonst nur in
 /// Klartext und Markdown. Große Dateien nie.
@@ -222,8 +225,21 @@ impl Speller {
         BUILTIN.iter().map(|s| s.to_string()).chain(extra).collect()
     }
 
-    /// Setzt ein fertiges Wörterbuch ein (Tests und Import).
-    #[cfg_attr(not(test), allow(dead_code))] // Import folgt mit Task 10.
+    /// Liest die importierten Wörterbücher neu ein (nach einem Import). Ein schon geladenes
+    /// oder fehlgeschlagenes importiertes Wörterbuch wird beim nächsten Bedarf neu geladen.
+    pub fn refresh_languages(&mut self) {
+        let Some(dir) = self.dict_dir() else { return };
+        self.imported = scan_imported(&dir);
+        let stale: Vec<String> = self.slots.keys().filter(|k| builtin_files(k).is_none()).cloned().collect();
+        for code in stale {
+            self.slots.remove(&code);
+            self.caches.remove(&code);
+        }
+        self.epoch += 1;
+    }
+
+    /// Setzt ein fertiges Wörterbuch ein (Tests).
+    #[cfg(test)]
     pub fn insert_dictionary(&mut self, code: &str, d: Dictionary) {
         let mut arc = Arc::new(d);
         self.apply_personal(&mut arc);
@@ -324,6 +340,8 @@ impl Speller {
         if !ok && word.contains('’') {
             ok = d.check(&word.replace('’', "'"));
         }
+        // Hält ein Vorschlags-Thread das Wörterbuch, fehlt ein eben aufgenommenes Wort darin noch.
+        ok = ok || self.personal.iter().any(|w| w == word);
         let cache = self.caches.entry(code.to_string()).or_default();
         if cache.len() >= CACHE_LIMIT {
             cache.clear();
@@ -332,23 +350,31 @@ impl Speller {
         Some(ok)
     }
 
-    /// Bis zu `max` Vorschläge; leer, solange das Wörterbuch nicht bereit ist.
-    #[cfg_attr(not(test), allow(dead_code))] // Kontextmenü folgt mit Task 10.
-    pub fn suggest(&mut self, code: &str, word: &str, max: usize) -> Vec<String> {
+    /// Das geladene Wörterbuch zum Teilen mit einem Hintergrund-Thread (z. B. für Vorschläge);
+    /// `None`, solange es nicht bereit ist.
+    pub fn dictionary(&mut self, code: &str) -> Option<Arc<Dictionary>> {
         if !self.ready(code) {
-            return Vec::new();
+            return None;
         }
-        let Some(Slot::Ready(d)) = self.slots.get(code) else { return Vec::new() };
-        let mut out = Vec::new();
-        d.suggest(word, &mut out);
-        let mut seen = HashSet::new();
-        out.retain(|s| seen.insert(s.clone()));
-        out.truncate(max);
-        out
+        match self.slots.get(code) {
+            Some(Slot::Ready(d)) => Some(d.clone()),
+            _ => None,
+        }
     }
 
-    /// Nimmt ein Wort dauerhaft in die persönliche Wortliste auf.
-    #[cfg_attr(not(test), allow(dead_code))] // Kontextmenü folgt mit Task 10.
+    /// Bis zu `max` Vorschläge; leer, solange das Wörterbuch nicht bereit ist.
+    #[cfg(test)]
+    pub fn suggest(&mut self, code: &str, word: &str, max: usize) -> Vec<String> {
+        self.dictionary(code).map(|d| suggest_words(&d, word, max)).unwrap_or_default()
+    }
+
+    /// Fehlerstelle `(von, bis)` aus `marks`, die `pos` berührt (auch direkt hinter dem Wort).
+    pub fn bad_word_at(&self, doc: DocId, pos: usize) -> Option<(usize, usize)> {
+        self.lines.get(&doc)?.marks.iter().copied().find(|&(a, b)| a <= pos && pos <= b)
+    }
+
+    /// Nimmt ein Wort dauerhaft in die persönliche Wortliste auf. Es gilt sofort, auch wenn
+    /// ein Vorschlags-Thread das Wörterbuch gerade hält (`correct` sieht in der Liste nach).
     pub fn add_personal(&mut self, word: &str) {
         let word = word.trim();
         if word.is_empty() || word.contains(|c: char| c == '/' || c.is_whitespace()) {
@@ -370,7 +396,6 @@ impl Speller {
     }
 
     /// Gilt nur für diese Sitzung.
-    #[cfg_attr(not(test), allow(dead_code))] // Kontextmenü folgt mit Task 10.
     pub fn ignore(&mut self, word: &str) {
         self.ignored.insert(word.to_string());
         self.caches.clear();
@@ -476,7 +501,6 @@ impl Speller {
         Some(out)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))] // Kontextmenü folgt mit Task 10.
     fn save_personal(&self) {
         let Some(dir) = self.dict_dir() else { return };
         let _ = std::fs::create_dir_all(&dir);
@@ -508,6 +532,126 @@ fn load(aff: &[u8], dic: &[u8]) -> Option<Dictionary> {
     let a = to_utf8(aff, None);
     let d = to_utf8(dic, Some(aff));
     Dictionary::new(&a, &d).ok()
+}
+
+/// Bis zu `max` Vorschläge ohne Dubletten. Kann bei deutschen Komposita über eine Sekunde
+/// dauern, deshalb nur außerhalb des Bildaufbaus aufrufen.
+pub fn suggest_words(d: &Dictionary, word: &str, max: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    d.suggest(word, &mut out);
+    let mut seen = HashSet::new();
+    out.retain(|s| seen.insert(s.clone()));
+    out.truncate(max);
+    out
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ImportError {
+    /// Kein `.aff`/`.dic`-Paar mit gleichem Namen.
+    NoPair,
+    /// Eine Datei ist größer als `IMPORT_LIMIT`.
+    TooLarge,
+    Io(String),
+    /// Kein Einstellungsordner, in den importiert werden könnte.
+    NoStorage,
+}
+
+impl ImportError {
+    pub fn message(&self) -> String {
+        match self {
+            ImportError::NoPair => crate::t!("spell.no_pair"),
+            ImportError::TooLarge => crate::t!("spell.too_large"),
+            ImportError::Io(e) => e.clone(),
+            ImportError::NoStorage => crate::t!("spell.no_storage"),
+        }
+    }
+}
+
+impl From<std::io::Error> for ImportError {
+    fn from(e: std::io::Error) -> Self {
+        ImportError::Io(e.to_string())
+    }
+}
+
+/// Liest höchstens `limit` Bytes; mehr ist `TooLarge`.
+fn read_limited(r: &mut impl Read, limit: u64) -> Result<Vec<u8>, ImportError> {
+    let mut buf = Vec::new();
+    r.take(limit + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > limit {
+        return Err(ImportError::TooLarge);
+    }
+    Ok(buf)
+}
+
+/// Nur Buchstaben, Ziffern, `-` und `_`: ein Code wird zum Dateinamen.
+fn safe_code(s: &str) -> Option<String> {
+    let c = normalize_code(s);
+    let ok = !c.is_empty() && c.len() <= 64 && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-');
+    ok.then_some(c)
+}
+
+/// Importiert ein Wörterbuch: eine `.xpi` (Zip mit `.aff`/`.dic`, Code aus `manifest.json`
+/// oder dem Namen der `.dic`) oder ein `.aff`/`.dic`-Paar mit gleichem Namen. Ergebnis sind
+/// `<user_dir>/dictionaries/<code>.aff` und `.dic` in UTF-8. Liefert den Code.
+pub fn import(src: &Path, user_dir: &Path) -> Result<String, ImportError> {
+    let ext = src.extension().and_then(|x| x.to_str()).map(str::to_ascii_lowercase);
+    let (code, aff, dic) = match ext.as_deref() {
+        Some("aff") | Some("dic") => {
+            let (aff, dic) = (src.with_extension("aff"), src.with_extension("dic"));
+            if !aff.is_file() || !dic.is_file() {
+                return Err(ImportError::NoPair);
+            }
+            let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let code = safe_code(stem).ok_or(ImportError::NoPair)?;
+            let read = |p: &Path| -> Result<Vec<u8>, ImportError> { read_limited(&mut std::fs::File::open(p)?, IMPORT_LIMIT) };
+            (code, read(&aff)?, read(&dic)?)
+        }
+        _ => import_zip(src)?,
+    };
+    let dir = user_dir.join("dictionaries");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join(format!("{code}.aff")), to_utf8(&aff, None))?;
+    std::fs::write(dir.join(format!("{code}.dic")), to_utf8(&dic, Some(&aff)))?;
+    Ok(code)
+}
+
+/// Code, `.aff` und `.dic` aus einem Zip (`.xpi`).
+fn import_zip(src: &Path) -> Result<(String, Vec<u8>, Vec<u8>), ImportError> {
+    let bad = |e: zip::result::ZipError| ImportError::Io(e.to_string());
+    let mut z = zip::ZipArchive::new(std::fs::File::open(src)?).map_err(bad)?;
+    let names: Vec<String> = z.file_names().map(str::to_string).collect();
+    let mut read = |name: &str| -> Result<Vec<u8>, ImportError> { read_limited(&mut z.by_name(name).map_err(bad)?, IMPORT_LIMIT) };
+    // Aus dem Manifest: "dictionaries": {"de-DE": "dictionaries/de-DE.dic"}
+    let from_manifest = if names.iter().any(|n| n == "manifest.json") {
+        serde_json::from_slice::<serde_json::Value>(&read("manifest.json")?)
+            .ok()
+            .and_then(|v| {
+                let (code, path) = v.get("dictionaries")?.as_object()?.iter().next()?;
+                Some((code.clone(), path.as_str()?.trim_start_matches('/').to_string()))
+            })
+            .filter(|(_, dic)| dic.to_ascii_lowercase().ends_with(".dic") && names.contains(dic))
+    } else {
+        None
+    };
+    let (code, dic) = match from_manifest {
+        Some(found) => found,
+        None => {
+            let dic = names.iter().find(|n| n.to_ascii_lowercase().ends_with(".dic") && names.contains(&aff_name(n))).ok_or(ImportError::NoPair)?;
+            (String::new(), dic.clone())
+        }
+    };
+    let aff = aff_name(&dic);
+    if !names.contains(&aff) {
+        return Err(ImportError::NoPair);
+    }
+    let stem = Path::new(&dic).file_stem().and_then(|s| s.to_str()).unwrap_or("");
+    let code = safe_code(&code).or_else(|| safe_code(stem)).ok_or(ImportError::NoPair)?;
+    Ok((code, read(&aff)?, read(&dic)?))
+}
+
+/// `x/de.dic` -> `x/de.aff`.
+fn aff_name(dic: &str) -> String {
+    format!("{}aff", &dic[..dic.len() - 3])
 }
 
 /// Importierte Wörterbücher: jede `.aff` mit gleichnamiger `.dic`.
@@ -703,6 +847,127 @@ mod tests {
         assert!(s.marks(d.id).is_empty());
         s.forget(d.id);
         assert!(s.lines.is_empty());
+    }
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("quillpad-spell-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn write_zip(path: &Path, files: &[(&str, &[u8])]) {
+        use std::io::Write;
+        let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        for (name, data) in files {
+            z.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(data).unwrap();
+        }
+        z.finish().unwrap();
+    }
+
+    #[test]
+    fn import_xpi_and_pair() {
+        let d = temp_dir("import");
+        write_zip(
+            &d.join("t.xpi"),
+            &[
+                ("manifest.json", br#"{"dictionaries":{"xx-TEST":"dictionaries/xx.dic"}}"#),
+                ("dictionaries/xx.aff", b"SET ISO8859-1\n"),
+                ("dictionaries/xx.dic", b"1\nGr\xfc\xdfe\n"),
+            ],
+        );
+        assert_eq!(import(&d.join("t.xpi"), &d), Ok("xx-TEST".to_string()));
+        assert_eq!(std::fs::read_to_string(d.join("dictionaries/xx-TEST.dic")).unwrap(), "1\nGrüße\n");
+        assert_eq!(std::fs::read_to_string(d.join("dictionaries/xx-TEST.aff")).unwrap(), "SET UTF-8\n");
+        let mut s = Speller::new(Some(d.clone()));
+        assert!(s.languages().contains(&"xx-TEST".to_string()));
+        assert!(s.wait_ready("xx-TEST", Duration::from_secs(10)));
+        assert_eq!(s.correct("xx-TEST", "Grüße"), Some(true));
+
+        std::fs::write(d.join("nl_NL.aff"), "SET UTF-8\n").unwrap();
+        std::fs::write(d.join("nl_NL.dic"), "1\nhuis\n").unwrap();
+        assert_eq!(import(&d.join("nl_NL.aff"), &d), Ok("nl-NL".to_string()));
+        assert!(d.join("dictionaries/nl-NL.dic").is_file());
+
+        std::fs::write(d.join("a.aff"), "SET UTF-8\n").unwrap();
+        assert_eq!(import(&d.join("a.aff"), &d), Err(ImportError::NoPair));
+        write_zip(&d.join("leer.xpi"), &[("dictionaries/xx.aff", b"SET UTF-8\n")]);
+        assert_eq!(import(&d.join("leer.xpi"), &d), Err(ImportError::NoPair));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn import_without_manifest_uses_the_dic_name_and_refuses_odd_codes() {
+        let d = temp_dir("import-name");
+        write_zip(&d.join("p.xpi"), &[("de_AT.aff", b"SET UTF-8\n"), ("de_AT.dic", b"1\nHaus\n")]);
+        assert_eq!(import(&d.join("p.xpi"), &d), Ok("de-AT".to_string()));
+        // Ein Code mit Pfadzeichen aus dem Manifest gilt nicht; dann zählt der Dateiname.
+        write_zip(
+            &d.join("q.xpi"),
+            &[
+                ("manifest.json", br#"{"dictionaries":{"../../evil":"x/yy.dic"}}"#),
+                ("x/yy.aff", b"SET UTF-8\n"),
+                ("x/yy.dic", b"1\nHaus\n"),
+            ],
+        );
+        assert_eq!(import(&d.join("q.xpi"), &d), Ok("yy".to_string()));
+        assert!(d.join("dictionaries/yy.dic").is_file());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn malformed_archive_gives_an_error_not_a_panic() {
+        let d = temp_dir("import-bad");
+        std::fs::write(d.join("kaputt.xpi"), b"PK\x03\x04 das ist kein Zip").unwrap();
+        assert!(matches!(import(&d.join("kaputt.xpi"), &d), Err(ImportError::Io(_))));
+        write_zip(&d.join("m.xpi"), &[("manifest.json", b"{kein json"), ("a.aff", b"SET UTF-8\n"), ("a.dic", b"1\nHaus\n")]);
+        assert_eq!(import(&d.join("m.xpi"), &d), Ok("a".to_string()));
+        assert!(matches!(import(&d.join("fehlt.aff"), &d), Err(ImportError::NoPair | ImportError::Io(_))));
+        assert!(!ImportError::Io("x".into()).message().is_empty());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn import_refuses_files_over_the_limit() {
+        let mut big = std::io::Cursor::new(vec![0u8; 20]);
+        assert_eq!(read_limited(&mut big, 10), Err(ImportError::TooLarge));
+        let mut ok = std::io::Cursor::new(vec![0u8; 10]);
+        assert_eq!(read_limited(&mut ok, 10).map(|v| v.len()), Ok(10));
+    }
+
+    #[test]
+    fn refresh_languages_lists_a_new_import() {
+        let d = temp_dir("refresh");
+        let mut s = Speller::new(Some(d.clone()));
+        std::fs::write(d.join("zz_ZZ.aff"), "SET UTF-8\n").unwrap();
+        std::fs::write(d.join("zz_ZZ.dic"), "1\nHaus\n").unwrap();
+        assert_eq!(import(&d.join("zz_ZZ.dic"), &d), Ok("zz-ZZ".to_string()));
+        assert!(!s.languages().contains(&"zz-ZZ".to_string()));
+        s.refresh_languages();
+        assert!(s.languages().contains(&"zz-ZZ".to_string()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn added_word_counts_while_a_thread_holds_the_dictionary() {
+        let mut s = tiny();
+        let held = s.dictionary("xx-TEST").expect("bereit");
+        assert_eq!(s.correct("xx-TEST", "Quillpad"), Some(false));
+        s.add_personal("Quillpad");
+        assert_eq!(s.correct("xx-TEST", "Quillpad"), Some(true));
+        drop(held);
+    }
+
+    #[test]
+    fn bad_word_at_finds_the_marked_word_under_the_pointer() {
+        let mut s = tiny();
+        let d = plain_doc("Hallo Wellt");
+        assert!(s.check_visible(&d, "xx-TEST", 0..1, Duration::from_secs(1)));
+        assert_eq!(s.bad_word_at(d.id, 8), Some((6, 11)));
+        assert_eq!(s.bad_word_at(d.id, 11), Some((6, 11)));
+        assert_eq!(s.bad_word_at(d.id, 2), None);
+        assert!(suggest_words(&s.dictionary("xx-TEST").unwrap(), "Wellt", 5).contains(&"Welt".to_string()));
     }
 
     #[test]

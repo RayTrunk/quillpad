@@ -388,6 +388,24 @@ fn mi_en(ui: &mut Ui, pending: &mut Vec<Action>, label: &str, keys: &str, enable
     }
 }
 
+/// Rechtschreibteil des Kontextmenüs: Vorschläge (oder Hinweis), Trenner, Aufnehmen und
+/// Ignorieren, Trenner.
+fn spell_entries(ui: &mut Ui, pending: &mut Vec<Action>, m: &crate::app::SpellMenu) {
+    if m.searching() {
+        ui.add_enabled(false, Button::new(crate::t!("spell.searching")));
+    } else if m.suggestions.is_empty() {
+        ui.add_enabled(false, Button::new(crate::t!("spell.no_suggestions")));
+    }
+    for s in &m.suggestions {
+        let with = s.clone();
+        mi(ui, pending, s, "", Action::SpellReplace { doc: m.doc, start: m.start, end: m.end, word: m.word.clone(), with });
+    }
+    ui.separator();
+    mi(ui, pending, &crate::t!("spell.add"), "", Action::SpellAdd(m.word.clone()));
+    mi(ui, pending, &crate::t!("spell.ignore"), "", Action::SpellIgnore(m.word.clone()));
+    ui.separator();
+}
+
 fn check(ui: &mut Ui, pending: &mut Vec<Action>, label: &str, on: bool, keys: &str, action: Action) {
     // Eingeschaltetes ist farbig hinterlegt, so bleiben alle Einträge bündig.
     let mut b = Button::new(label).selected(on);
@@ -761,6 +779,7 @@ impl App {
             }
             return;
         }
+        let doc_id = doc.id;
         let spell_on = crate::spell::spell_enabled(doc);
         let (checked, rev) = (view.last_lines.clone(), doc.rev);
         if spell_on {
@@ -817,9 +836,17 @@ impl App {
                 }
             }
         }
+        if let Some(pos) = out.context_menu {
+            self.active_pane = pane;
+            self.open_spell_menu_at(pos);
+        }
         let pending = &mut self.pending;
+        let spell_menu = self.spell_menu.as_ref().filter(|m| m.doc == doc_id);
         resp.context_menu(|ui| {
             ui.set_min_width(190.0);
+            if let Some(m) = spell_menu {
+                spell_entries(ui, pending, m);
+            }
             mi(ui, pending, &crate::t!("menu.cut"), "Ctrl+X", Action::Cmd(Cmd::Cut));
             mi(ui, pending, &crate::t!("menu.copy"), "Ctrl+C", Action::Cmd(Cmd::Copy));
             mi(ui, pending, &crate::t!("menu.paste"), "Ctrl+V", Action::Paste);
@@ -1431,6 +1458,8 @@ impl App {
                     };
                     check(ui, p, &label, *code == spell_code, "", Action::SetSpellLang(code.clone()));
                 }
+                ui.separator();
+                mi(ui, p, &crate::t!("spell.import"), "", Action::ImportDictionary);
             });
             ui.separator();
             check(ui, p, &crate::t!("menu.read_only"), read_only, "", Action::ToggleReadOnly);

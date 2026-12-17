@@ -3465,3 +3465,110 @@ fn closing_a_doc_drops_its_spell_cache() {
     assert!(!r.app.docs.contains_key(&id), "Dokument geschlossen");
     assert!(r.app.speller.marks(id).is_empty());
 }
+
+/// Rig mit kleinem Testwörterbuch, Text „Hallo Wellt“ und geöffnetem Rechtschreibmenü auf „Wellt“.
+fn spell_rig() -> Rig {
+    let mut r = Rig::new();
+    r.app.speller.insert_dictionary("xx-TEST", spellbook::Dictionary::new("SET UTF-8\nTRY elt\n", "2\nHallo\nWelt\n").unwrap());
+    r.app.cur_doc_mut().spell_lang = Some("xx-TEST".into());
+    r.set_text("Hallo Wellt");
+    r.frames(3);
+    r.app.open_spell_menu_at(8);
+    // Die Vorschläge kommen aus einem Hintergrund-Thread.
+    let t0 = std::time::Instant::now();
+    while r.app.spell_menu.as_ref().is_some_and(|m| m.searching()) && t0.elapsed() < std::time::Duration::from_secs(10) {
+        r.frames(1);
+    }
+    r
+}
+
+#[test]
+fn spell_menu_replaces_adds_and_ignores() {
+    let mut r = spell_rig();
+    let m = r.app.spell_menu.as_ref().unwrap();
+    assert_eq!((m.start, m.end, m.word.as_str()), (6, 11, "Wellt"));
+    assert!(!m.searching());
+    assert!(m.suggestions.iter().any(|s| s == "Welt"));
+    assert!(m.suggestions.len() <= 5);
+    let id = r.app.cur_id();
+    r.act(Action::SpellReplace { doc: id, start: 6, end: 11, word: "Wellt".into(), with: "Welt".into() });
+    assert_eq!(r.text(), "Hallo Welt");
+    r.key(Key::Z, Modifiers::CTRL);
+    assert_eq!(r.text(), "Hallo Wellt", "ein Rückgängig-Schritt");
+    r.act(Action::SpellIgnore("Wellt".into()));
+    r.frames(2);
+    assert!(r.app.speller.marks(id).is_empty());
+    r.set_text("Hallo Quillpad");
+    r.frames(3);
+    assert_eq!(r.app.speller.marks(id), vec![(6, 14)]);
+    r.act(Action::SpellAdd("Quillpad".into()));
+    r.frames(2);
+    assert!(r.app.speller.marks(id).is_empty());
+}
+
+#[test]
+fn spell_menu_is_empty_off_a_marked_word() {
+    let mut r = spell_rig();
+    r.app.open_spell_menu_at(2);
+    assert!(r.app.spell_menu.is_none());
+}
+
+#[test]
+fn spell_replace_respects_read_only() {
+    let mut r = spell_rig();
+    let id = r.app.cur_id();
+    r.act(Action::ToggleReadOnly);
+    r.act(Action::SpellReplace { doc: id, start: 6, end: 11, word: "Wellt".into(), with: "Welt".into() });
+    assert_eq!(r.text(), "Hallo Wellt");
+    match &r.app.dialog {
+        Some(crate::app::Dialog::Message { text, .. }) => assert!(text.contains("schreibgeschützt"), "{text}"),
+        _ => panic!("Meldung erwartet"),
+    }
+    r.app.dialog = None;
+    r.act(Action::ToggleReadOnly);
+    // Der Text hat sich seit dem Menü geändert: nichts ersetzen.
+    r.set_text("Hallo Wollt");
+    r.act(Action::SpellReplace { doc: id, start: 6, end: 11, word: "Wellt".into(), with: "Welt".into() });
+    assert_eq!(r.text(), "Hallo Wollt");
+    assert!(r.app.dialog.is_none());
+}
+
+#[test]
+fn import_dictionary_without_storage_says_so() {
+    let mut r = Rig::new();
+    r.act(Action::ImportDictionary);
+    match &r.app.dialog {
+        Some(crate::app::Dialog::Message { text, .. }) => assert_eq!(text, &crate::t!("spell.no_storage")),
+        _ => panic!("Meldung erwartet"),
+    }
+}
+
+#[test]
+fn right_click_on_a_marked_word_opens_the_spell_menu() {
+    let mut r = spell_rig();
+    r.app.spell_menu = None;
+    let m_ch = r.app.metrics.as_ref().unwrap().ch;
+    let line_h = r.app.metrics.as_ref().unwrap().line_h;
+    let id = egui::Id::new(("editor", r.app.cur_view().uid));
+    let text = r.ctx.read_response(id).expect("Schreibfeld gezeichnet").rect;
+    let p = pos2(text.left() + 2.0 + m_ch * 8.2, text.top() + line_h * 0.5);
+    let mods = Modifiers::NONE;
+    r.frame_with(vec![Event::PointerMoved(p)]);
+    r.frame_with(vec![Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed: true, modifiers: mods }]);
+    r.frame_with(vec![Event::PointerButton { pos: p, button: PointerButton::Secondary, pressed: false, modifiers: mods }]);
+    let m = r.app.spell_menu.as_ref().expect("Rechtschreibmenü");
+    assert_eq!((m.start, m.end), (6, 11));
+    assert_eq!(r.head(), 8, "Schreibmarke an der Klickstelle");
+}
+
+#[test]
+fn suggestions_for_a_changed_document_are_dropped() {
+    let mut r = spell_rig();
+    r.app.open_spell_menu_at(8);
+    r.app.cur_doc_mut().rev += 1;
+    let t0 = std::time::Instant::now();
+    while r.app.spell_menu.as_ref().is_some_and(|m| m.searching()) && t0.elapsed() < std::time::Duration::from_secs(10) {
+        r.frames(1);
+    }
+    assert!(r.app.spell_menu.as_ref().unwrap().suggestions.is_empty());
+}

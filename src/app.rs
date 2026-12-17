@@ -27,6 +27,30 @@ pub struct ClosedTab {
     pub head: usize,
     pub top_row: f64,
 }
+/// Rechtschreibmenü für das Wort mit Wellenlinie unter dem letzten Rechtsklick. Die Vorschläge
+/// rechnet ein Hintergrund-Thread (bei deutschen Komposita bis über eine Sekunde); sie gelten
+/// bis zum nächsten Rechtsklick.
+pub struct SpellMenu {
+    pub doc: DocId,
+    pub start: usize,
+    pub end: usize,
+    pub word: String,
+    pub suggestions: Vec<String>,
+    /// Stand des Dokuments beim Öffnen; ändert er sich, verfallen ausstehende Vorschläge.
+    rev: u64,
+    rx: Option<std::sync::mpsc::Receiver<Vec<String>>>,
+}
+
+impl SpellMenu {
+    /// Vorschläge werden noch gesucht.
+    pub fn searching(&self) -> bool {
+        self.rx.is_some()
+    }
+}
+
+/// Höchstens so viele Vorschläge im Kontextmenü.
+const SPELL_SUGGESTIONS: usize = 5;
+
 /// Abstand der automatischen Sicherung.
 pub const BACKUP_INTERVAL_MS: u64 = 5000;
 /// Tipp-Pause, nach der "nach einer Tipp-Pause" speichert.
@@ -124,6 +148,11 @@ pub enum Action {
     ToggleSpell,
     /// Sprache der Rechtschreibung im aktiven Dokument (Code wie `de-DE`).
     SetSpellLang(String),
+    /// Wort `word` in `start..end` von `doc` durch `with` ersetzen (nur, wenn es noch dort steht).
+    SpellReplace { doc: DocId, start: usize, end: usize, word: String, with: String },
+    SpellAdd(String),
+    SpellIgnore(String),
+    ImportDictionary,
     /// Auswahl „Vergleichen mit …“ öffnen.
     CompareDialog,
     /// Aktives Dokument (links) mit diesem Dokument (rechts) vergleichen.
@@ -222,6 +251,7 @@ pub struct App {
     /// Laufender Vergleich zweier Dokumente (links Bereich 0, rechts Bereich 1).
     pub compare: Option<crate::diff::Compare>,
     pub speller: crate::spell::Speller,
+    pub spell_menu: Option<SpellMenu>,
     pub metrics: Option<Metrics>,
     pub rebuild_metrics: bool,
     pub style_dirty: bool,
@@ -304,6 +334,7 @@ impl App {
             md_preview: None,
             compare: None,
             speller: crate::spell::Speller::new(storage_dir),
+            spell_menu: None,
             metrics: None,
             rebuild_metrics: false,
             style_dirty: true,
@@ -1549,6 +1580,83 @@ Leim;3;
         v.want_focus = true;
     }
 
+    /// Öffnet das Rechtschreibmenü für das markierte Wort an `pos` im aktiven Dokument; ohne
+    /// markiertes Wort dort gibt es keins. Die Vorschläge kommen aus einem Hintergrund-Thread.
+    pub fn open_spell_menu_at(&mut self, pos: usize) {
+        self.spell_menu = None;
+        let d = self.cur_doc();
+        if !crate::spell::spell_enabled(d) {
+            return;
+        }
+        let (id, rev, code) = (d.id, d.rev, crate::spell::doc_code(d));
+        let Some((start, end)) = self.speller.bad_word_at(id, pos) else { return };
+        if end > self.cur_doc().len() {
+            return;
+        }
+        let word = self.cur_doc().slice(start, end);
+        let rx = self.speller.dictionary(&code).map(|dict| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (w, ctx) = (word.clone(), self.ctx.clone());
+            std::thread::spawn(move || {
+                let _ = tx.send(crate::spell::suggest_words(&dict, &w, SPELL_SUGGESTIONS));
+                ctx.request_repaint();
+            });
+            rx
+        });
+        self.spell_menu = Some(SpellMenu { doc: id, start, end, word, suggestions: Vec::new(), rev, rx });
+    }
+
+    /// Übernimmt fertige Vorschläge; hat sich das Dokument inzwischen geändert, verfallen sie.
+    fn poll_spell_menu(&mut self) {
+        let Some(m) = self.spell_menu.as_mut() else { return };
+        let Some(rx) = &m.rx else { return };
+        let got = match rx.try_recv() {
+            Ok(v) => v,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(_) => Vec::new(),
+        };
+        m.rx = None;
+        if self.docs.get(&m.doc).is_some_and(|d| d.rev == m.rev) {
+            m.suggestions = got;
+        }
+    }
+
+    /// Ersetzt ein falsch geschriebenes Wort wie `transform_selection`: nicht in der Tabelle,
+    /// nicht schreibgeschützt, ein Rückgängig-Schritt. Steht das Wort nicht mehr dort, nichts.
+    fn spell_replace(&mut self, doc: DocId, start: usize, end: usize, word: &str, with: String) {
+        self.spell_menu = None;
+        if !self.activate_doc(doc) || self.cur_view().table.is_some() {
+            return;
+        }
+        let d = self.cur_doc();
+        if start > end || end > d.len() || d.slice(start, end) != word {
+            return;
+        }
+        if d.read_only {
+            self.message(&crate::t!("spell.menu_check"), crate::t!("find.read_only"));
+            return;
+        }
+        self.apply_cmd(Cmd::ReplaceRange { start, end, text: with });
+    }
+
+    /// Wörterbuch importieren (Dateiauswahl, dann Meldung).
+    fn import_dictionary(&mut self) {
+        let title = crate::t!("spell.import");
+        let Some(dir) = self.storage.as_ref().map(|s| s.dir.clone()) else {
+            self.message(&title, crate::spell::ImportError::NoStorage.message());
+            return;
+        };
+        let Some(src) = rfd::FileDialog::new().add_filter("Hunspell", &["xpi", "aff", "dic"]).pick_file() else { return };
+        let text = match crate::spell::import(&src, &dir) {
+            Ok(code) => {
+                self.speller.refresh_languages();
+                crate::t!("spell.imported", code = code)
+            }
+            Err(e) => crate::t!("spell.import_failed", error = e.message()),
+        };
+        self.message(&title, text);
+    }
+
     /// Wendet `f` auf die Hauptauswahl (ohne Auswahl: das ganze Dokument) an. Ein Fehler zeigt
     /// eine Meldung und setzt, wenn bekannt, die Schreibmarke an die Fehlerstelle.
     pub fn transform_selection(&mut self, title: &str, f: impl FnOnce(&str) -> Result<String, TransformError>) {
@@ -1958,6 +2066,16 @@ Leim;3;
                 d.spell = Some(!crate::spell::spell_enabled(d));
             }
             Action::SetSpellLang(code) => self.cur_doc_mut().spell_lang = Some(code),
+            Action::SpellReplace { doc, start, end, word, with } => self.spell_replace(doc, start, end, &word, with),
+            Action::SpellAdd(w) => {
+                self.spell_menu = None;
+                self.speller.add_personal(&w);
+            }
+            Action::SpellIgnore(w) => {
+                self.spell_menu = None;
+                self.speller.ignore(&w);
+            }
+            Action::ImportDictionary => self.import_dictionary(),
             Action::Table(c) => self.table_cmd(c),
             Action::CompareDialog => self.dialog = Some(Dialog::ComparePick { selected: 0 }),
             Action::CompareWith(id) => self.compare_with(id),
@@ -2216,6 +2334,7 @@ Leim;3;
         self.draw_dialogs(ctx);
         self.poll_find_job(ctx);
         self.poll_update();
+        self.poll_spell_menu();
         self.poll_print();
         self.run_pending(ctx);
         self.compare_tick();

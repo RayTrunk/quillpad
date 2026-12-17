@@ -602,6 +602,13 @@ impl App {
                         ui.label("·");
                         ui.hyperlink_to(t!("about.license_text"), "https://www.gnu.org/licenses/gpl-3.0.html");
                     });
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(t!("spell.about")).small());
+                        ui.hyperlink_to(
+                            t!("about.license_text"),
+                            format!("{}/tree/main/assets/dictionaries", crate::update::REPO_URL),
+                        );
+                    });
                     ui.add_space(8.0);
                     if ui.button(t!("dialog.ok")).clicked() || esc {
                         keep = false;

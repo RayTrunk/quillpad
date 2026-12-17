@@ -28,6 +28,8 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 md-5 = "0.10"
 # Rechtschreibung: Hunspell-Wörterbücher (MPL-2.0).
 spellbook = "0.4"
+# Wörterbücher importieren: .xpi ist ein Zip (MIT).
+zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 base64 = "0.22"
 percent-encoding = "2.3"
 # Dateivergleich: Zeilen- und Wortunterschiede (Apache-2.0).
