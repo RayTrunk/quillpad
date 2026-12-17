@@ -101,9 +101,9 @@ Source: "..\..\assets\dictionaries\de-DE\COPYING"; DestDir: "{app}\dictionaries\
 Source: "..\..\assets\dictionaries\de-DE\SOURCE.md"; DestDir: "{app}\dictionaries\de-DE"; Flags: ignoreversion
 Source: "..\..\assets\dictionaries\en-US\LICENSE.txt"; DestDir: "{app}\dictionaries\en-US"; Flags: ignoreversion
 Source: "..\..\assets\dictionaries\en-US\SOURCE.md"; DestDir: "{app}\dictionaries\en-US"; Flags: ignoreversion
-Source: "..\..\assets\dictionariesr-FR\MPL-2.0.txt"; DestDir: "{app}\dictionariesr-FR"; Flags: ignoreversion
-Source: "..\..\assets\dictionariesr-FR\LICENSE.txt"; DestDir: "{app}\dictionariesr-FR"; Flags: ignoreversion
-Source: "..\..\assets\dictionariesr-FR\SOURCE.md"; DestDir: "{app}\dictionariesr-FR"; Flags: ignoreversion
+Source: "..\..\assets\dictionaries\fr-FR\MPL-2.0.txt"; DestDir: "{app}\dictionaries\fr-FR"; Flags: ignoreversion
+Source: "..\..\assets\dictionaries\fr-FR\LICENSE.txt"; DestDir: "{app}\dictionaries\fr-FR"; Flags: ignoreversion
+Source: "..\..\assets\dictionaries\fr-FR\SOURCE.md"; DestDir: "{app}\dictionaries\fr-FR"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Quillpad"; Filename: "{app}\quillpad.exe"; Comment: "{cm:ShortcutComment}"

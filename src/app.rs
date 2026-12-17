@@ -516,7 +516,6 @@ Leim;3;
         self.style_dirty = true;
     }
 
-
     /// Beispieltexte in der Oberflächensprache: (Titel, Text) links und rechts.
     fn sample_texts() -> [(&'static str, &'static str); 2] {
         match crate::i18n::lang() {
