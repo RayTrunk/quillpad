@@ -53,7 +53,10 @@ fn pos_from_byte(input: &str, byte: usize) -> (usize, usize, usize) {
 fn check_json(input: &str) -> Result<(), FormatError> {
     serde_json::from_str::<serde::de::IgnoredAny>(input).map(|_| ()).map_err(|e| {
         let (col, offset) = pos_from_line_byte(input, e.line(), e.column());
-        FormatError { line: e.line().max(1), col, offset, detail: e.to_string() }
+        let text = e.to_string();
+        // serde hängt eine byte-basierte Position an; wir melden sie selbst in Zeichen.
+        let detail = text.rsplit_once(" at line ").map_or(text.clone(), |(m, _)| m.to_string());
+        FormatError { line: e.line().max(1), col, offset, detail }
     })
 }
 
@@ -140,6 +143,7 @@ enum Kind {
     End,
     Blank,
     Content,
+    CData,
     Other,
 }
 
@@ -152,10 +156,28 @@ fn xml_events(input: &str) -> Result<Vec<Ev>, FormatError> {
     let mut reader = Reader::from_str(input);
     let mut events = Vec::new();
     let mut open: Vec<(usize, String)> = Vec::new();
+    let mut roots = 0usize;
     loop {
         let start = reader.buffer_position() as usize;
         let ev = reader.read_event().map_err(|e| xml_error(input, reader.error_position() as usize, e.to_string()))?;
         let end = reader.buffer_position() as usize;
+        if open.is_empty() {
+            let stray = match &ev {
+                Event::Start(_) | Event::Empty(_) => {
+                    roots += 1;
+                    (roots > 1).then_some((start, "multiple root elements"))
+                }
+                Event::Text(_) => {
+                    let t = &input[start..end];
+                    (!t.trim().is_empty()).then(|| (start + t.len() - t.trim_start().len(), "text outside the root element"))
+                }
+                Event::GeneralRef(_) | Event::CData(_) => Some((start, "text outside the root element")),
+                _ => None,
+            };
+            if let Some((at, msg)) = stray {
+                return Err(xml_error(input, at, msg.to_string()));
+            }
+        }
         let kind = match &ev {
             Event::Eof => break,
             Event::Start(s) => {
@@ -168,9 +190,13 @@ fn xml_events(input: &str) -> Result<Vec<Ev>, FormatError> {
             }
             Event::Text(_) if input[start..end].trim().is_empty() => Kind::Blank,
             Event::Text(_) | Event::GeneralRef(_) => Kind::Content,
+            Event::CData(_) => Kind::CData,
             _ => Kind::Other,
         };
         events.push(Ev { start, end, kind });
+    }
+    if roots == 0 {
+        return Err(xml_error(input, 0, "no root element".to_string()));
     }
     if let Some((at, name)) = open.pop() {
         return Err(xml_error(input, at, format!("element <{name}> is never closed")));
@@ -202,12 +228,18 @@ fn xml_layout(input: &str, unit: Option<&str>) -> Result<String, FormatError> {
             Kind::Start => {
                 let mut level = 0usize;
                 let mut mixed = false;
+                let (mut cdata, mut markup) = (false, false);
                 let mut j = i;
                 loop {
                     match events[j].kind {
-                        Kind::Start => level += 1,
+                        Kind::Start => {
+                            markup |= level == 1;
+                            level += 1;
+                        }
                         Kind::End => level -= 1,
                         Kind::Content if level == 1 => mixed = true,
+                        Kind::CData if level == 1 => cdata = true,
+                        Kind::Other if level == 1 => markup = true,
                         _ => {}
                     }
                     if level == 0 {
@@ -216,7 +248,8 @@ fn xml_layout(input: &str, unit: Option<&str>) -> Result<String, FormatError> {
                     j += 1;
                 }
                 // Gemischter Inhalt steht wörtlich da, bis zum passenden Endtag.
-                if mixed {
+                // CDATA allein im Element ist Inhalt (Leerraum zählt), neben Markup eine eigene Zeile.
+                if mixed || (cdata && !markup) {
                     line(&mut out, depth, &input[e.start..events[j].end]);
                     i = j;
                 } else {
@@ -233,7 +266,7 @@ fn xml_layout(input: &str, unit: Option<&str>) -> Result<String, FormatError> {
                 depth = depth.saturating_sub(1);
                 line(&mut out, depth, src);
             }
-            Kind::Content | Kind::Other => line(&mut out, depth, src),
+            Kind::Content | Kind::CData | Kind::Other => line(&mut out, depth, src),
         }
         i += 1;
     }
@@ -293,6 +326,43 @@ mod tests {
         assert_eq!(e.line, 3);
         let e = xml_pretty("<r>\n  <a></a>", "  ").unwrap_err();
         assert_eq!((e.line, e.col), (1, 1), "offenes <r>");
+    }
+    #[test]
+    fn json_detail_has_no_byte_position() {
+        let e = json_compact("{\"ä\": ü}").unwrap_err();
+        assert!(!e.detail.contains(" at line "), "{}", e.detail);
+        assert!(!e.detail.contains("column 8"), "{}", e.detail);
+    }
+    #[test]
+    fn xml_cdata_counts_as_content() {
+        let x = "<r><a><![CDATA[ x ]]></a></r>";
+        assert_eq!(xml_pretty(x, "  ").unwrap(), "<r>
+  <a><![CDATA[ x ]]></a>
+</r>");
+        assert_eq!(xml_compact(x).unwrap(), x);
+    }
+    #[test]
+    fn xml_needs_exactly_one_root() {
+        for bad in ["abc", "", "  
+", "<!-- c -->", "<a/><b/>", "<a></a>
+<b/>", "<a/>tail", "x<a/>", "&amp;<a/>"] {
+            assert!(xml_pretty(bad, "  ").is_err(), "{bad:?}");
+            assert!(xml_compact(bad).is_err(), "{bad:?}");
+        }
+        let e = xml_pretty("<a/>
+über", "  ").unwrap_err();
+        assert_eq!((e.line, e.col, e.offset), (2, 1, 5));
+        let e = xml_pretty("<a/><b/>", "  ").unwrap_err();
+        assert_eq!((e.line, e.col, e.offset), (1, 5, 4));
+        assert!(xml_pretty("  <a/>
+", "  ").is_ok());
+    }
+    #[test]
+    fn xml_error_position_counts_chars() {
+        let e = xml_pretty("<r>ä
+<a></b></r>", "  ").unwrap_err();
+        assert_eq!(e.line, 2);
+        assert_eq!(e.offset, e.col - 1 + 5, "{e:?}");
     }
     #[test]
     fn following_lines_get_the_base_indent() {
