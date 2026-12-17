@@ -68,9 +68,12 @@ pub fn draw_preview(app: &mut App, ui: &mut Ui, rect: Rect) {
     );
 
     let mut child = ui.new_child(UiBuilder::new().max_rect(inner.shrink(6.0)).id_salt("md_preview_body"));
-    if doc.large || !is_markdown(doc) {
-        let msg = if doc.large { crate::t!("md.large") } else { crate::t!("md.not_markdown") };
+    let too_big = doc.large || doc.text.len_bytes() > PREVIEW_MAX_BYTES;
+    if too_big || !is_markdown(doc) {
+        let msg = if too_big { crate::t!("md.large") } else { crate::t!("md.not_markdown") };
         child.colored_label(c.text_dim, msg);
+        // Keine Kopie des Texts behalten (und keine anlegen).
+        pv.text = None;
         app.md_preview = Some(pv);
         return;
     }
@@ -116,6 +119,9 @@ pub fn draw_preview(app: &mut App, ui: &mut Ui, rect: Rect) {
     pv.content_h = out.content_size.y;
     app.md_preview = Some(pv);
 }
+
+/// Größere Texte (in Bytes) zeigt die Vorschau nicht: sie wird in jedem Bild neu aufgebaut.
+pub const PREVIEW_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 /// Größte Bilddatei, die die Vorschau liest.
 pub const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;

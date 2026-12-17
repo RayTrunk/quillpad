@@ -3137,6 +3137,29 @@ fn preview_refuses_large_docs() {
 }
 
 #[test]
+fn preview_refuses_docs_over_its_size_cap() {
+    let dir = temp_dir("mdcap");
+    let f = dir.join("a.md");
+    let filler = "abcdefghij ".repeat(100) + "
+";
+    let text = format!("# Titel
+
+Zusatzabsatz
+
+{}", filler.repeat(crate::ui_preview::PREVIEW_MAX_BYTES / filler.len() + 1));
+    std::fs::write(&f, text).unwrap();
+    let mut r = Rig::new();
+    r.app.open_path(&f);
+    r.frames(2);
+    assert!(!r.app.cur_doc().large);
+    r.key(Key::M, Modifiers::CTRL | Modifiers::SHIFT);
+    let shown = r.shown_text();
+    assert!(shown.contains("zu groß für die Vorschau"));
+    assert_eq!(shown.matches("Zusatzabsatz").count(), 1, "nur im Editor, nicht in der Vorschau");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn activating_a_doc_in_hidden_pane_ends_the_preview() {
     let dir = temp_dir("mdhidden");
     let (a, b) = (dir.join("a.md"), dir.join("b.md"));
@@ -3733,7 +3756,8 @@ fn right_click_on_the_same_word_keeps_the_running_search() {
 
 #[test]
 fn new_screenshot_states_build_without_panic() {
-    for s in ["compare", "mdpreview", "spell,lang=en", "keys", "format"] {
+    // Ohne „lang=…“: die Sprache gilt für alle Tests und die laufen nebenher mit deutschen Texten.
+    for s in ["compare", "mdpreview", "spell", "keys", "format"] {
         let mut r = Rig::new();
         r.app.apply_test_state(s);
         r.frames(5);
